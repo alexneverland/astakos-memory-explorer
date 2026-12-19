@@ -220,11 +220,11 @@
     <section id="panel-recalls" class="tab-panel" role="tabpanel" aria-labelledby="tab-recalls" hidden>
       <article id="recalls-unavailable-card" class="panel-card banner-warn-card" hidden>
         <div class="card-header">
-          <h2>Η καταγραφή ιχνών ανάκλησης (Recall Tracing) δεν είναι διαθέσιμη</h2>
+          <h2 id="recalls-unavailable-title">Η καταγραφή ιχνών ανάκλησης (Recall Tracing) δεν είναι διαθέσιμη</h2>
           <button id="recalls-try-demo" type="button" class="btn btn-small btn-secondary">Δοκιμή Συνθετικής Επίδειξης</button>
         </div>
         <p id="recalls-unavailable-text" class="muted-note"></p>
-        <p class="muted-note">Η τηλεμετρία ανάκλησης είναι αυστηρά opt-in (<code>recall_tracing_enabled: false</code> από προεπιλογή στο <code>config.json</code>), αποθηκεύεται στον προαιρετικό πίνακα <code>recall_traces</code> της <code>astakos_memory.db</code> (έως 500 ίχνη ανά προφίλ) και δεν καταγράφει ποτέ κείμενο ερωτήματος, ονόματα οντοτήτων, prompts, περιεχόμενο μνημών ή embeddings.</p>
+        <p class="muted-note">Η εξουσιοδότηση τηλεμετρίας είναι αυστηρά opt-in και αποθηκεύεται αποκλειστικά στη βάση <code>astakos_memory.db</code> (<code>schema_meta</code>). Διαχείριση μέσω CLI του Astakos Memory: <code>python scripts/install_plugin.py --enable-recall-tracing --hermes-home "$HERMES_HOME"</code>, <code>--disable-recall-tracing</code> ή <code>--rollback-recall-tracing</code> (έως 500 ίχνη/προφίλ, χωρίς κείμενο ερωτήματος, ονόματα οντοτήτων, prompts, περιεχόμενο μνημών ή embeddings).</p>
       </article>
 
       <article id="recalls-quality-card" class="panel-card">

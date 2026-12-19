@@ -22,7 +22,7 @@ MEMORY_REPO = Path(os.environ.get("ASTAKOS_MEMORY_REPO", str(ROOT.parent / "asta
 AUTHZ_PATH = MEMORY_REPO / "astakos_memory" / "authz.py"
 
 
-def _seed_trace_db(db_path: Path, rows: list[dict], *, schema_version: str = "2") -> None:
+def _seed_trace_db(db_path: Path, rows: list[dict], *, schema_version: str = "2", authorized: bool = True) -> None:
     db_path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(db_path))
     try:
@@ -57,6 +57,7 @@ def _seed_trace_db(db_path: Path, rows: list[dict], *, schema_version: str = "2"
         )
         conn.execute("INSERT OR REPLACE INTO schema_meta(key, value) VALUES ('schema_version', '3')")
         conn.execute("INSERT OR REPLACE INTO schema_meta(key, value) VALUES ('recall_trace_schema_version', ?)", (schema_version,))
+        conn.execute("INSERT OR REPLACE INTO schema_meta(key, value) VALUES ('recall_trace_authorized', ?)", ("1" if authorized else "0",))
         for r in rows:
             conn.execute(
                 """
@@ -128,7 +129,8 @@ class Phase4RecallTraceExplorerTests(unittest.TestCase):
         )
         self.assertEqual(res["status"], "unavailable")
         self.assertEqual(res["reason"], "recall_traces_table_missing")
-        self.assertIs(res["tracing_enabled_in_config"], True)
+        self.assertIs(res["tracing_authorized"], False)
+        self.assertEqual(res["tracing_state"], "disabled")
 
         db = home / "astakos_memory" / "astakos_memory.db"
         db.write_bytes(b"corrupted garbage")
@@ -810,6 +812,124 @@ class Phase4RecallTraceExplorerTests(unittest.TestCase):
         )
         self.assertEqual(snap_after["status"], "unavailable")
         self.assertEqual(snap_after["reason"], "recall_traces_table_missing")
+
+    def test_codex6_sqlite_snapshot_authz_states_and_cli_instructions(self) -> None:
+        from astakos_memory import AstakosMemoryProvider
+        from astakos_memory.embedder import HashEmbedder
+        from astakos_memory.recall_trace import (
+            disable_recall_tracing,
+            enable_recall_tracing,
+            rollback_recall_tracing,
+        )
+
+        home, prof = self._setup_home()
+        data_dir = home / "astakos_memory"
+        data_dir.mkdir(parents=True, exist_ok=True)
+        # Misleading stale config.json with recall_tracing_enabled=True MUST be ignored by Explorer
+        (data_dir / "config.json").write_text(json.dumps({"recall_tracing_enabled": True}), encoding="utf-8")
+
+        # 1. Seed DB without SQLite authorization (authz unset)
+        prov = AstakosMemoryProvider()
+        prov.initialize(
+            session_id="sess-c6",
+            hermes_home=str(home),
+            platform="desktop",
+            gateway_session_key="agent:main:desktop:dm:local-owner",
+            user_id="local-owner",
+            embedder=HashEmbedder(),
+        )
+        prov.on_turn_start(1, "seed", session_id="sess-c6", author_id="local-owner")
+        tctx = prov._turn_ctx(session_id="sess-c6", author_id="local-owner")
+        f = prov._store.add_fact("SnapshotAuthz target node alpha.", entity="SnapshotAuthz", ctx=tctx)
+        prov.shutdown()
+
+        mem_snap = {
+            "facts": [
+                {
+                    "id": f["id"],
+                    "entity": "SnapshotAuthz",
+                    "memory_type": "fact",
+                    "applicable_channel": "",
+                    "effective_status": "active",
+                    "content": "SnapshotAuthz target node alpha.",
+                }
+            ],
+            "relations": [],
+            "historical_relations": [],
+        }
+
+        s_disabled = recall_trace_reader.recall_traces_snapshot(
+            home, mem_snap, self._ctx(prof), verified_channels={"desktop", "telegram"}
+        )
+        self.assertEqual(s_disabled["status"], "unavailable")
+        self.assertEqual(s_disabled["reason"], "recall_traces_table_missing")
+        self.assertIs(s_disabled["tracing_authorized"], False)
+        self.assertEqual(s_disabled["tracing_state"], "disabled")
+
+        # 2. Explicitly authorize in SQLite before first non-empty recall (no recall_traces table yet)
+        enable_recall_tracing(home)
+        s_awaiting = recall_trace_reader.recall_traces_snapshot(
+            home, mem_snap, self._ctx(prof), verified_channels={"desktop", "telegram"}
+        )
+        self.assertEqual(s_awaiting["status"], "unavailable")
+        self.assertEqual(s_awaiting["reason"], "awaiting_first_trace")
+        self.assertIs(s_awaiting["tracing_authorized"], True)
+        self.assertEqual(s_awaiting["tracing_state"], "enabled_awaiting_first_trace")
+
+        # 3. Run one non-empty recall creating recall_traces with 1 row while authorized
+        prov2 = AstakosMemoryProvider()
+        prov2.initialize(
+            session_id="sess-c6-2",
+            hermes_home=str(home),
+            platform="desktop",
+            gateway_session_key="agent:main:desktop:dm:local-owner",
+            user_id="local-owner",
+            embedder=HashEmbedder(),
+        )
+        try:
+            prov2.on_turn_start(2, "What is the SnapshotAuthz target?", session_id="sess-c6-2", author_id="local-owner")
+            self.assertIn("snapshotauthz", prov2.prefetch("What is the SnapshotAuthz target?", session_id="sess-c6-2").lower())
+        finally:
+            prov2.shutdown()
+
+        s_active = recall_trace_reader.recall_traces_snapshot(
+            home, mem_snap, self._ctx(prof), verified_channels={"desktop", "telegram"}
+        )
+        self.assertEqual(s_active["status"], "ok")
+        self.assertIs(s_active["tracing_authorized"], True)
+        self.assertEqual(s_active["tracing_state"], "enabled_with_traces")
+        self.assertEqual(len(s_active["traces"]), 1)
+
+        # 4. Disable authorization without dropping historical table
+        disable_recall_tracing(home)
+        s_dis_hist = recall_trace_reader.recall_traces_snapshot(
+            home, mem_snap, self._ctx(prof), verified_channels={"desktop", "telegram"}
+        )
+        self.assertEqual(s_dis_hist["status"], "ok")
+        self.assertIs(s_dis_hist["tracing_authorized"], False)
+        self.assertEqual(s_dis_hist["tracing_state"], "disabled_with_traces")
+        self.assertEqual(len(s_dis_hist["traces"]), 1)
+
+        # 5. Rollback removes table & stays disabled
+        rollback_recall_tracing(home)
+        s_after_rb = recall_trace_reader.recall_traces_snapshot(
+            home, mem_snap, self._ctx(prof), verified_channels={"desktop", "telegram"}
+        )
+        self.assertEqual(s_after_rb["status"], "unavailable")
+        self.assertEqual(s_after_rb["reason"], "recall_traces_table_missing")
+        self.assertIs(s_after_rb["tracing_authorized"], False)
+        self.assertEqual(s_after_rb["tracing_state"], "disabled")
+
+        # 6. Static UI verification: supported CLI commands present, no config.json opt-in instructions
+        index_html = (ROOT / "static" / "index.html").read_text(encoding="utf-8")
+        app_js = (ROOT / "static" / "app.js").read_text(encoding="utf-8")
+        for text in (index_html, app_js):
+            self.assertNotIn('"recall_tracing_enabled"', text)
+            self.assertNotIn("recall_tracing_enabled: false", text)
+            self.assertNotIn("στο config.json", text)
+        self.assertIn("--enable-recall-tracing", index_html + app_js)
+        self.assertIn("--disable-recall-tracing", index_html + app_js)
+        self.assertIn("--rollback-recall-tracing", index_html + app_js)
 
 
 if __name__ == "__main__":

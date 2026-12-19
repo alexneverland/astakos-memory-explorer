@@ -15,6 +15,7 @@ import bridge_reader
 
 SUPPORTED_TRACE_SCHEMA = "2"
 TRACE_SCHEMA_META_KEY = "recall_trace_schema_version"
+TRACE_AUTHZ_META_KEY = "recall_trace_authorized"
 TRACE_LIMIT = 500
 RETENTION_CAP = 500
 _REPARSE_FLAG = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
@@ -82,19 +83,16 @@ def _is_unsafe_trace_path(db_path: Path) -> bool:
         return True
 
 
-def _read_tracing_config_flag(home: Path) -> bool | None:
-    cfg_path = Path(home) / "astakos_memory" / "config.json"
-    if _is_reparse_or_symlink(cfg_path.parent) or _is_reparse_or_symlink(cfg_path):
-        return None
-    if not cfg_path.is_file():
-        return None
+def _read_tracing_authorized_on_conn(conn: sqlite3.Connection) -> bool:
+    """Read authoritative SQLite tracing authorization from schema_meta inside the active snapshot."""
     try:
-        data = json.loads(cfg_path.read_text(encoding="utf-8-sig"))
-    except Exception:
-        return None
-    if not isinstance(data, dict) or "recall_tracing_enabled" not in data:
+        row = conn.execute(
+            "SELECT value FROM schema_meta WHERE key = ?",
+            (TRACE_AUTHZ_META_KEY,),
+        ).fetchone()
+    except sqlite3.Error:
         return False
-    return data.get("recall_tracing_enabled") is True
+    return bool(row and str(row[0]) == "1")
 
 
 def _percentile(sorted_vals: list[float], p: float) -> float | None:
@@ -141,7 +139,8 @@ def _preview(text: Any, max_len: int = 120) -> str:
 def _unavailable(
     reason: str,
     *,
-    cfg_flag: bool | None,
+    tracing_authorized: bool | None,
+    tracing_state: str,
     db_present: bool,
     start: float,
     db_size_bytes: int | None = None,
@@ -150,7 +149,8 @@ def _unavailable(
     return {
         "status": "unavailable",
         "reason": reason,
-        "tracing_enabled_in_config": cfg_flag,
+        "tracing_authorized": tracing_authorized,
+        "tracing_state": tracing_state,
         "db_present": db_present,
         "schema_version": schema_version,
         "score_definitions": dict(SCORE_DEFINITIONS),
@@ -366,17 +366,28 @@ def _read_traces_from_conn(
     owner_id: str,
     profile_id: str,
     vchs: frozenset[str] | None,
-    cfg_flag: bool | None,
     db_size_bytes: int | None,
     start: float,
 ) -> dict[str, Any]:
+    # Read authoritative authorization inside the exact same read-only SQLite snapshot.
+    tracing_authorized = _read_tracing_authorized_on_conn(conn)
     has_tbl = conn.execute(
         "SELECT 1 FROM sqlite_master WHERE type='table' AND name='recall_traces'"
     ).fetchone()
     if has_tbl is None:
+        if tracing_authorized:
+            return _unavailable(
+                "awaiting_first_trace",
+                tracing_authorized=True,
+                tracing_state="enabled_awaiting_first_trace",
+                db_present=False,
+                db_size_bytes=db_size_bytes,
+                start=start,
+            )
         return _unavailable(
             "recall_traces_table_missing",
-            cfg_flag=cfg_flag,
+            tracing_authorized=False,
+            tracing_state="disabled",
             db_present=False,
             db_size_bytes=db_size_bytes,
             start=start,
@@ -390,7 +401,8 @@ def _read_traces_from_conn(
     if schema_ver != SUPPORTED_TRACE_SCHEMA:
         return _unavailable(
             "unsupported_trace_schema",
-            cfg_flag=cfg_flag,
+            tracing_authorized=tracing_authorized,
+            tracing_state="unavailable",
             db_present=True,
             db_size_bytes=db_size_bytes,
             schema_version=schema_ver or None,
@@ -631,10 +643,16 @@ def _read_traces_from_conn(
             "payload_bytes": int(row["payload_bytes"] or 0),
         })
 
+    if owner_total_rows == 0:
+        tracing_state = "enabled_awaiting_first_trace" if tracing_authorized else "disabled"
+    else:
+        tracing_state = "enabled_with_traces" if tracing_authorized else "disabled_with_traces"
+
     return {
         "status": "ok",
         "reason": None,
-        "tracing_enabled_in_config": cfg_flag,
+        "tracing_authorized": tracing_authorized,
+        "tracing_state": tracing_state,
         "db_present": True,
         "schema_version": SUPPORTED_TRACE_SCHEMA,
         "score_definitions": dict(SCORE_DEFINITIONS),
@@ -661,19 +679,20 @@ def recall_traces_snapshot(
     """Read and live-reauthorize recall traces from optional table inside astakos_memory.db (read-only)."""
     start = time.perf_counter()
     home_path = Path(home)
-    cfg_flag = _read_tracing_config_flag(home_path)
     db_path = home_path / "astakos_memory" / "astakos_memory.db"
     if _is_unsafe_trace_path(db_path):
         return _unavailable(
             "unsafe_trace_db_path",
-            cfg_flag=cfg_flag,
+            tracing_authorized=None,
+            tracing_state="unavailable",
             db_present=db_path.exists() or db_path.is_symlink(),
             start=start,
         )
     if conn is None and not db_path.is_file():
         return _unavailable(
             "recall_traces_table_missing",
-            cfg_flag=cfg_flag,
+            tracing_authorized=False,
+            tracing_state="disabled",
             db_present=False,
             start=start,
         )
@@ -688,7 +707,8 @@ def recall_traces_snapshot(
     if not owner_id or not profile_id:
         return _unavailable(
             "missing_owner_or_profile",
-            cfg_flag=cfg_flag,
+            tracing_authorized=None,
+            tracing_state="unavailable",
             db_present=db_path.is_file(),
             db_size_bytes=db_size_bytes,
             start=start,
@@ -708,14 +728,14 @@ def recall_traces_snapshot(
                 owner_id=owner_id,
                 profile_id=profile_id,
                 vchs=vchs,
-                cfg_flag=cfg_flag,
                 db_size_bytes=db_size_bytes,
                 start=start,
             )
         except sqlite3.Error:
             return _unavailable(
                 "recall_traces_db_unreadable",
-                cfg_flag=cfg_flag,
+                tracing_authorized=None,
+                tracing_state="unavailable",
                 db_present=db_path.is_file(),
                 db_size_bytes=db_size_bytes,
                 start=start,
@@ -736,7 +756,6 @@ def recall_traces_snapshot(
                 owner_id=owner_id,
                 profile_id=profile_id,
                 vchs=vchs,
-                cfg_flag=cfg_flag,
                 db_size_bytes=db_size_bytes,
                 start=start,
             )
@@ -748,7 +767,8 @@ def recall_traces_snapshot(
     except sqlite3.Error:
         return _unavailable(
             "recall_traces_db_unreadable",
-            cfg_flag=cfg_flag,
+            tracing_authorized=None,
+            tracing_state="unavailable",
             db_present=True,
             db_size_bytes=db_size_bytes,
             start=start,
@@ -767,7 +787,8 @@ def safe_check_summary(trace_snap: dict[str, Any]) -> dict[str, Any]:
     return {
         "status": trace_snap.get("status"),
         "reason": trace_snap.get("reason"),
-        "tracing_enabled_in_config": trace_snap.get("tracing_enabled_in_config"),
+        "tracing_authorized": trace_snap.get("tracing_authorized"),
+        "tracing_state": trace_snap.get("tracing_state"),
         "db_present": trace_snap.get("db_present"),
         "trace_count": len(trace_snap.get("traces") or []),
         "truncated": bool(trace_snap.get("truncated")),

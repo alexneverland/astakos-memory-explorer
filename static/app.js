@@ -615,7 +615,8 @@
       recall_traces: {
         status: "ok",
         reason: null,
-        tracing_enabled_in_config: true,
+        tracing_authorized: true,
+        tracing_state: "enabled_with_traces",
         db_present: true,
         schema_version: "2",
         retention_cap: 500,
@@ -1210,7 +1211,7 @@
       "act-search", "act-source", "act-category", "act-channel", "act-recency", "act-severity",
       "act-clear-new", "act-reset", "act-count", "act-list",
       "recall-kpis", "recall-availability-body", "recall-recent-host", "recall-top-host",
-      "recalls-unavailable-card", "recalls-unavailable-text", "recalls-try-demo",
+      "recalls-unavailable-card", "recalls-unavailable-title", "recalls-unavailable-text", "recalls-try-demo",
       "recalls-quality-card", "recalls-quality-meta", "recalls-quality-kpis",
       "recalls-quality-breakdown", "recalls-accuracy-disclaimer",
       "rec-channel", "rec-method", "rec-date", "rec-hops", "rec-latency", "rec-result", "rec-reset",
@@ -1424,7 +1425,12 @@
       const rtSnap = snap.recall_traces || null;
       if (dom["trace-pill"]) {
         if (rtSnap && rtSnap.status === "ok") {
-          dom["trace-pill"].textContent = `Ίχνη: ${(rtSnap.traces || []).length}`;
+          const cnt = (rtSnap.traces || []).length;
+          dom["trace-pill"].textContent = rtSnap.tracing_state === "disabled_with_traces"
+            ? `Ίχνη: ${cnt} (ανενεργό)`
+            : `Ίχνη: ${cnt}`;
+        } else if (rtSnap && rtSnap.tracing_state === "enabled_awaiting_first_trace") {
+          dom["trace-pill"].textContent = "Ίχνη: Αναμονή 1ου";
         } else {
           dom["trace-pill"].textContent = "Ίχνη: Ανενεργό";
         }
@@ -4256,14 +4262,22 @@
       unavailCard.hidden = false;
       qualityCard.hidden = true;
       dom["recalls-try-demo"].hidden = state.demoMode;
+      const reason = rt ? rt.reason : "recall_traces_table_missing";
+      const isAwaiting = reason === "awaiting_first_trace" || (rt && rt.tracing_state === "enabled_awaiting_first_trace");
+      if (dom["recalls-unavailable-title"]) {
+        dom["recalls-unavailable-title"].textContent = isAwaiting
+          ? "Η καταγραφή ιχνών ανάκλησης είναι ενεργή — αναμονή πρώτου ίχνους"
+          : "Η καταγραφή ιχνών ανάκλησης (Recall Tracing) δεν είναι διαθέσιμη";
+      }
       const reasonMap = {
-        recall_traces_table_missing: "Ο προαιρετικός πίνακας recall_traces δεν υπάρχει στην astakos_memory.db αυτού του προφίλ. Ενεργοποιήστε opt-in με \"recall_tracing_enabled\": true στο config.json για μελλοντική καταγραφή ιχνών.",
+        awaiting_first_trace: "Η εξουσιοδότηση καταγραφής ιχνών είναι ενεργή στη βάση astakos_memory.db, αλλά δεν έχει καταγραφεί ακόμη η πρώτη μη κενή ανάκληση. Για απενεργοποίηση τρέξτε: python scripts/install_plugin.py --disable-recall-tracing --hermes-home \"$HERMES_HOME\".",
+        recall_traces_table_missing: "Η καταγραφή ιχνών ανάκλησης είναι απενεργοποιημένη και ο πίνακας recall_traces δεν υπάρχει στην astakos_memory.db αυτού του προφίλ. Για ρητή ενεργοποίηση τρέξτε: python scripts/install_plugin.py --enable-recall-tracing --hermes-home \"$HERMES_HOME\".",
         recall_traces_db_unreadable: "Η βάση astakos_memory.db δεν μπόρεσε να διαβαστεί για recall_traces σε read-only λειτουργία.",
         unsupported_trace_schema: "Μη υποστηριζόμενη έκδοση πίνακα recall_traces (αναμένεται schema v2).",
         unsafe_trace_db_path: "Η διαδρομή της βάσης απορρίφθηκε (symlink / reparse point).",
         missing_owner_or_profile: "Λείπει η ταυτοποίηση τοπικού ιδιοκτήτη ή προφίλ.",
       };
-      dom["recalls-unavailable-text"].textContent = reasonMap[rt ? rt.reason : "recall_traces_table_missing"] || "Μη διαθέσιμη τηλεμετρία.";
+      dom["recalls-unavailable-text"].textContent = reasonMap[reason] || "Μη διαθέσιμη τηλεμετρία.";
       dom["rec-count"].textContent = "0 ίχνη ανάκλησης";
       renderRecallDetail(null, rt);
       return;
