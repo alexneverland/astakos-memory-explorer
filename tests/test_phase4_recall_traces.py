@@ -688,6 +688,129 @@ class Phase4RecallTraceExplorerTests(unittest.TestCase):
         self.assertEqual(summary["zero_result_tracking"], "untracked_non_empty_only")
         self.assertIsNone(summary["zero_result_count"])
 
+    def test_codex3_seven_branch_selected_path_and_post_rollback_unavailable(self) -> None:
+        from astakos_memory import AstakosMemoryProvider
+        from astakos_memory.embedder import HashEmbedder
+        from astakos_memory.gates import select_bounded_facts
+        from astakos_memory.recall_trace import MAX_EDGES, RecallTraceCollector, rollback_recall_tracing
+
+        home, prof = self._setup_home()
+        data_dir = home / "astakos_memory"
+        data_dir.mkdir(parents=True, exist_ok=True)
+        (data_dir / "config.json").write_text(json.dumps({"recall_tracing_enabled": True}), encoding="utf-8")
+
+        prov = AstakosMemoryProvider()
+        prov.initialize(
+            session_id="sess1",
+            hermes_home=str(home),
+            platform="desktop",
+            gateway_session_key="agent:main:desktop:dm:owner1",
+            user_id="owner1",
+            embedder=HashEmbedder(),
+            recall_tracing_enabled=True,
+        )
+        try:
+            store = prov._store
+            ctx = prov._ctx
+            rels = [
+                {"predicate": "hosted_on", "object": f"Mid{i}", "confidence": 0.95 if i < 6 else 0.70}
+                for i in range(7)
+            ]
+            f_vortex = store.add_fact(
+                "Project Vortex routes across Mid0, Mid1, Mid2, Mid3, Mid4, Mid5, and Mid6.",
+                entity="Vortex",
+                ctx=ctx,
+                relationships=rels,
+            )
+            for i in range(6):
+                store.add_fact(
+                    f"Mid{i} routes to Leaf{i}.",
+                    entity=f"Mid{i}",
+                    ctx=ctx,
+                    relationships=[{"predicate": "uses", "object": f"Leaf{i}", "confidence": 0.95}],
+                )
+                store.add_fact(f"Leaf{i} status note A.", entity=f"Leaf{i}", attribute="status_a", ctx=ctx)
+                store.add_fact(f"Leaf{i} status note B.", entity=f"Leaf{i}", attribute="status_b", ctx=ctx)
+            store.add_fact(
+                "Mid6 routes to Cedar.",
+                entity="Mid6",
+                ctx=ctx,
+                relationships=[{"predicate": "uses", "object": "Cedar", "confidence": 0.70}],
+            )
+            f_cedar = store.add_fact("Cedar SSH port is 2222.", entity="Cedar", attribute="port", ctx=ctx)
+
+            query = "What SSH port is used for project Vortex?"
+            direct_cands = [
+                {**store._active_fact_by_id(f_vortex["id"], ctx), "dense_score": 0.65, "fts_rank": 0, "exact_id_hits": 0, "score": 0.72}
+            ]
+            coll = RecallTraceCollector(
+                profile_id=ctx.profile_id, owner_user_id=ctx.user_id, authorized_channel="desktop", entry_point="prefetch"
+            )
+            paths = store.expand_bounded_relationships(
+                query, direct_cands, ctx=ctx, anchor_ids=[f_vortex["id"]], hops=2, trace_collector=coll
+            )
+            ents, alias_map = store.active_entities_and_aliases(ctx=ctx)
+            chosen = select_bounded_facts(
+                query, paths, ctx=ctx, extra_entities=ents, alias_map=alias_map,
+                limit=5, abstain_on_ambiguity=True, trace_collector=coll, trace_stage="bounded_2hop",
+            )
+            self.assertTrue(chosen)
+            coll.set_selected([f["id"] for f in chosen])
+            coll.set_context_inclusion("prefetch_injected")
+            store.mark_recalled([f["id"] for f in chosen], ctx=ctx, trace_collector=coll, trace_total_latency_ms=5.0)
+
+            mem_facts = [
+                {"id": f["id"], "entity": f["entity"], "memory_type": f["memory_type"], "applicable_channel": "", "effective_status": "active", "content": f["content"]}
+                for f in store.list_active(ctx=ctx)
+            ]
+            c = sqlite3.connect(str(data_dir / "astakos_memory.db"))
+            c.row_factory = sqlite3.Row
+            try:
+                rels_rows = c.execute(
+                    "SELECT id, source_fact_id, subject_entity_id, object_entity_id, predicate, polarity FROM entity_relationships WHERE status='active'"
+                ).fetchall()
+            finally:
+                c.close()
+            mem_snap = {
+                "facts": mem_facts,
+                "relations": [
+                    {
+                        "id": r["id"],
+                        "source_fact_id": r["source_fact_id"],
+                        "subject_entity_id": r["subject_entity_id"],
+                        "object_entity_id": r["object_entity_id"],
+                        "subject_name": r["subject_entity_id"],
+                        "object_name": r["object_entity_id"],
+                        "predicate": r["predicate"],
+                        "polarity": r["polarity"],
+                        "effective_status": "active",
+                    }
+                    for r in rels_rows
+                ],
+                "historical_relations": [],
+            }
+        finally:
+            prov.shutdown()
+
+        # Verify Explorer displays winning Vortex->Mid6->Cedar selected edges
+        snap_ok = recall_trace_reader.recall_traces_snapshot(
+            home, mem_snap, self._ctx(prof), verified_channels={"desktop", "telegram"}
+        )
+        self.assertEqual(snap_ok["status"], "ok")
+        tr = snap_ok["traces"][0]
+        self.assertLessEqual(len(tr["traversed_edges"]), MAX_EDGES)
+        sel_edges = [e for e in tr["traversed_edges"] if e["selected"]]
+        self.assertEqual(len(sel_edges), 2)
+        self.assertTrue(any(e["target_fact_id"] == f_cedar["id"] for e in sel_edges))
+
+        # After quiesced rollback -> Explorer cleanly reports unavailable
+        rollback_recall_tracing(home)
+        snap_after = recall_trace_reader.recall_traces_snapshot(
+            home, mem_snap, self._ctx(prof), verified_channels={"desktop", "telegram"}
+        )
+        self.assertEqual(snap_after["status"], "unavailable")
+        self.assertEqual(snap_after["reason"], "recall_traces_table_missing")
+
 
 if __name__ == "__main__":
     unittest.main()
