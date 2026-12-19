@@ -2,11 +2,12 @@
 from __future__ import annotations
 
 from collections import Counter
-from datetime import datetime, timezone
 import json
 import math
+import os
 from pathlib import Path
 import sqlite3
+import stat
 import time
 from typing import Any
 
@@ -15,6 +16,7 @@ import bridge_reader
 SUPPORTED_TRACE_SCHEMA = "1"
 TRACE_LIMIT = 500
 RETENTION_CAP = 500
+_REPARSE_FLAG = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
 
 SCORE_DEFINITIONS: dict[str, str] = {
     "score": (
@@ -40,8 +42,47 @@ ACCURACY_DISCLAIMER = (
 )
 
 
+def _is_reparse_or_symlink(p: Path) -> bool:
+    try:
+        if p.is_symlink():
+            return True
+        st = os.lstat(p)
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+    if stat.S_ISLNK(st.st_mode):
+        return True
+    attrs = getattr(st, "st_file_attributes", 0)
+    if attrs and (attrs & _REPARSE_FLAG):
+        return True
+    return False
+
+
+def _is_unsafe_trace_path(db_path: Path) -> bool:
+    path = Path(db_path)
+    try:
+        if _is_reparse_or_symlink(path.parent):
+            return True
+        if _is_reparse_or_symlink(path):
+            return True
+        if path.exists() and not path.is_file():
+            return True
+        for suffix in ("-wal", "-shm", "-journal"):
+            comp = Path(str(path) + suffix)
+            if _is_reparse_or_symlink(comp):
+                return True
+            if comp.exists() and not comp.is_file():
+                return True
+        return False
+    except OSError:
+        return True
+
+
 def _read_tracing_config_flag(home: Path) -> bool | None:
     cfg_path = Path(home) / "astakos_memory" / "config.json"
+    if _is_reparse_or_symlink(cfg_path.parent) or _is_reparse_or_symlink(cfg_path):
+        return None
     if not cfg_path.is_file():
         return None
     try:
@@ -112,12 +153,40 @@ def _unavailable(
         "score_definitions": dict(SCORE_DEFINITIONS),
         "traces": [],
         "quality_dashboard": None,
+        "truncated": False,
         "excluded_traces_count": 0,
         "redacted_items_total": 0,
         "retention_cap": RETENTION_CAP,
         "db_size_bytes": db_size_bytes,
         "duration_ms": round((time.perf_counter() - start) * 1000, 1),
     }
+
+
+def _dedupe_authorized_edges(edges: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    merged: list[dict[str, Any]] = []
+    idx_map: dict[tuple[str, int], int] = {}
+    for e in edges:
+        key = (str(e["rel_id"]), int(e["hop_depth"]))
+        raw_stages = e.get("stages")
+        st_list = [str(s) for s in raw_stages if s] if isinstance(raw_stages, list) else [str(e.get("stage") or "structured_1hop")]
+        if key not in idx_map:
+            idx_map[key] = len(merged)
+            item = dict(e)
+            item["stages"] = list(dict.fromkeys(st_list))
+            item["stage"] = str(e.get("selected_stage") or item["stages"][0]) if e.get("selected") else item["stages"][0]
+            item["selected_stage"] = str(e.get("selected_stage") or item["stage"]) if e.get("selected") else None
+            merged.append(item)
+        else:
+            cur = merged[idx_map[key]]
+            for st_name in st_list:
+                if st_name not in cur["stages"]:
+                    cur["stages"].append(st_name)
+            if e.get("selected"):
+                sel_st = str(e.get("selected_stage") or st_list[0])
+                cur["selected"] = True
+                cur["selected_stage"] = sel_st
+                cur["stage"] = sel_st
+    return merged
 
 
 def _compute_quality_dashboard(traces: list[dict[str, Any]]) -> dict[str, Any]:
@@ -128,7 +197,9 @@ def _compute_quality_dashboard(traces: list[dict[str, Any]]) -> dict[str, Any]:
             "observation_period": None,
             "recall_frequency_per_day": None,
             "zero_result_count": 0,
+            "zero_result_denominator": 0,
             "zero_result_rate": None,
+            "redacted_selection_count": 0,
             "candidate_to_selection": {
                 "total_candidates": 0,
                 "total_selected": 0,
@@ -148,21 +219,21 @@ def _compute_quality_dashboard(traces: list[dict[str, Any]]) -> dict[str, Any]:
                 "max": None,
             },
             "filtering_reasons": {},
+            "rescued_count": 0,
             "relationship_outcomes": {
                 "traces_with_traversal": 0,
                 "traces_with_selected_edges": 0,
+                "traces_with_aborted_overflow": 0,
                 "total_traversed_edges": 0,
                 "total_selected_edges": 0,
+                "total_unselected_edges": 0,
             },
             "traces_with_redactions": 0,
             "accuracy_disclaimer": ACCURACY_DISCLAIMER,
         }
 
     latencies = sorted(float(t["total_latency_ms"]) for t in traces if t.get("total_latency_ms") is not None)
-    parsed_dts = [
-        bridge_reader.parse_instant(t.get("ts_utc"))
-        for t in traces
-    ]
+    parsed_dts = [bridge_reader.parse_instant(t.get("ts_utc")) for t in traces]
     valid_dts = sorted(dt for dt in parsed_dts if dt is not None)
 
     obs_period: dict[str, Any] | None = None
@@ -179,18 +250,31 @@ def _compute_quality_dashboard(traces: list[dict[str, Any]]) -> dict[str, Any]:
         if sample_size >= 2 and span_hours >= (1.0 / 60.0):
             freq_per_day = round(sample_size / (span_hours / 24.0), 2)
 
-    zero_count = sum(1 for t in traces if int(t.get("selected_count") or 0) == 0)
+    redacted_sel_count = sum(
+        1 for t in traces
+        if t.get("selection_redacted") or (int(t.get("selected_count") or 0) == 0 and t.get("context_inclusion") is None)
+    )
+    zero_count = sum(
+        1 for t in traces
+        if int(t.get("selected_count") or 0) == 0
+        and t.get("context_inclusion") == "empty"
+        and not t.get("selection_redacted")
+    )
+    zero_denom = max(0, sample_size - redacted_sel_count)
+
     total_cands = sum(len(t.get("candidates") or []) for t in traces)
     total_sel = sum(int(t.get("selected_count") or 0) for t in traces)
 
     strategies: Counter[str] = Counter()
     reasons: Counter[str] = Counter()
+    rescued_count = 0
     t_1hop = 0
     t_2hop = 0
     tot_1hop_edges = 0
     tot_2hop_edges = 0
     t_trav = 0
     t_sel_edges = 0
+    t_overflow = 0
     tot_edges = 0
     tot_sel_edges = 0
     t_redacted = 0
@@ -198,8 +282,17 @@ def _compute_quality_dashboard(traces: list[dict[str, Any]]) -> dict[str, Any]:
     for t in traces:
         for s in t.get("strategies") or []:
             strategies[str(s)] += 1
+        has_overflow = False
         for rej in t.get("rejections") or []:
-            reasons[str(rej.get("reason_code") or "filtered")] += 1
+            if rej.get("rescued"):
+                rescued_count += 1
+                continue
+            code = str(rej.get("reason_code") or "filtered")
+            if code == "bounded_overflow":
+                has_overflow = True
+            reasons[code] += 1
+        if has_overflow:
+            t_overflow += 1
         h1 = int(t.get("hop_1_count") or 0)
         h2 = int(t.get("hop_2_count") or 0)
         edges = t.get("traversed_edges") or []
@@ -224,7 +317,9 @@ def _compute_quality_dashboard(traces: list[dict[str, Any]]) -> dict[str, Any]:
         "observation_period": obs_period,
         "recall_frequency_per_day": freq_per_day,
         "zero_result_count": zero_count,
-        "zero_result_rate": round(zero_count / sample_size, 4),
+        "zero_result_denominator": zero_denom,
+        "zero_result_rate": round(zero_count / zero_denom, 4) if zero_denom > 0 else None,
+        "redacted_selection_count": redacted_sel_count,
         "candidate_to_selection": {
             "total_candidates": total_cands,
             "total_selected": total_sel,
@@ -244,11 +339,14 @@ def _compute_quality_dashboard(traces: list[dict[str, Any]]) -> dict[str, Any]:
             "max": round(latencies[-1], 3) if latencies else None,
         },
         "filtering_reasons": dict(reasons.most_common(15)),
+        "rescued_count": rescued_count,
         "relationship_outcomes": {
             "traces_with_traversal": t_trav,
             "traces_with_selected_edges": t_sel_edges,
+            "traces_with_aborted_overflow": t_overflow,
             "total_traversed_edges": tot_edges,
             "total_selected_edges": tot_sel_edges,
+            "total_unselected_edges": max(0, tot_edges - tot_sel_edges),
         },
         "traces_with_redactions": t_redacted,
         "accuracy_disclaimer": ACCURACY_DISCLAIMER,
@@ -267,6 +365,13 @@ def recall_traces_snapshot(
     home_path = Path(home)
     cfg_flag = _read_tracing_config_flag(home_path)
     db_path = home_path / "astakos_memory" / "recall_traces.db"
+    if _is_unsafe_trace_path(db_path):
+        return _unavailable(
+            "unsafe_trace_db_path",
+            cfg_flag=cfg_flag,
+            db_present=db_path.exists() or db_path.is_symlink(),
+            start=start,
+        )
     if not db_path.is_file():
         return _unavailable(
             "recall_traces_db_missing",
@@ -320,11 +425,15 @@ def recall_traces_snapshot(
                     start=start,
                 )
 
-            # Query profile/owner scoped rows; also count excluded rows for honest aggregate telemetry.
-            total_profile_rows = conn.execute(
-                "SELECT COUNT(*) FROM recall_traces WHERE profile_id = ?",
-                (profile_id,),
-            ).fetchone()[0]
+            foreign_owner_rows = int(conn.execute(
+                "SELECT COUNT(*) FROM recall_traces WHERE profile_id = ? AND owner_user_id != ?",
+                (profile_id, owner_id),
+            ).fetchone()[0])
+            owner_total_rows = int(conn.execute(
+                "SELECT COUNT(*) FROM recall_traces WHERE profile_id = ? AND owner_user_id = ?",
+                (profile_id, owner_id),
+            ).fetchone()[0])
+            truncated = owner_total_rows > TRACE_LIMIT
             rows = conn.execute(
                 """
                 SELECT * FROM recall_traces
@@ -334,7 +443,6 @@ def recall_traces_snapshot(
                 """,
                 (profile_id, owner_id, TRACE_LIMIT),
             ).fetchall()
-            foreign_owner_rows = max(0, int(total_profile_rows) - len(rows))
         finally:
             try:
                 conn.execute("ROLLBACK")
@@ -355,8 +463,6 @@ def recall_traces_snapshot(
             except Exception:
                 pass
 
-    # Live re-authorization maps: mem_snap already excludes forgotten, session-only,
-    # foreign owner, other profile, and unverified channel records.
     auth_facts: dict[str, dict[str, Any]] = {
         str(f["id"]): f for f in (mem_snap.get("facts") or []) if f.get("id")
     }
@@ -371,7 +477,6 @@ def recall_traces_snapshot(
     redacted_items_total = 0
 
     for row in rows:
-        # Defense-in-depth identity check
         if str(row["profile_id"] or "") != profile_id or str(row["owner_user_id"] or "") != owner_id:
             excluded_channel_count += 1
             continue
@@ -392,7 +497,6 @@ def recall_traces_snapshot(
 
         trace_redacted = int(row["redacted_fact_count"] or 0)
 
-        # Live fact re-authorization & enrichment
         cands_out: list[dict[str, Any]] = []
         sel_set_raw = {str(s) for s in raw_sels if s}
         for c in raw_cands:
@@ -442,6 +546,7 @@ def recall_traces_snapshot(
             if not isinstance(r, dict):
                 continue
             fid = str(r.get("fact_id") or "")
+            rescued = bool(r.get("rescued"))
             if fid:
                 fact = auth_facts.get(fid)
                 if fact is None:
@@ -451,6 +556,7 @@ def recall_traces_snapshot(
                     "fact_id": fid,
                     "reason_code": str(r.get("reason_code") or "filtered"),
                     "stage": str(r.get("stage") or "gate_select"),
+                    "rescued": rescued,
                     "entity": fact.get("entity") or "",
                     "content_preview": _preview(fact.get("content"), 90),
                 })
@@ -459,11 +565,12 @@ def recall_traces_snapshot(
                     "fact_id": "",
                     "reason_code": str(r.get("reason_code") or "filtered"),
                     "stage": str(r.get("stage") or "bounded"),
+                    "rescued": rescued,
                     "entity": "",
                     "content_preview": "",
                 })
 
-        edges_out: list[dict[str, Any]] = []
+        edges_raw_auth: list[dict[str, Any]] = []
         for e in raw_edges:
             if not isinstance(e, dict):
                 continue
@@ -474,7 +581,9 @@ def recall_traces_snapshot(
             if rel is None or sfact is None:
                 trace_redacted += 1
                 continue
-            edges_out.append({
+            raw_stages = e.get("stages")
+            st_list = [str(s) for s in raw_stages if s] if isinstance(raw_stages, list) else [str(e.get("stage") or "structured_1hop")]
+            edges_raw_auth.append({
                 "rel_id": rid,
                 "source_fact_id": sfid,
                 "subject_entity_id": str(rel.get("subject_entity_id") or e.get("subject_entity_id") or ""),
@@ -486,22 +595,33 @@ def recall_traces_snapshot(
                 "effective_status": str(rel.get("effective_status") or rel.get("status") or "active"),
                 "direction": "incoming" if e.get("direction") == "incoming" else "outgoing",
                 "hop_depth": 2 if int(e.get("hop_depth") or 1) >= 2 else 1,
-                "stage": str(e.get("stage") or "structured_1hop"),
+                "stage": str(e.get("stage") or (st_list[0] if st_list else "structured_1hop")),
+                "stages": list(dict.fromkeys(st_list)),
                 "selected": bool(e.get("selected")),
+                "selected_stage": str(e.get("selected_stage")) if e.get("selected_stage") else None,
                 "source_preview": _preview(sfact.get("content"), 110),
             })
 
-        # Recompute hop counts strictly from authorized surviving edges
-        hop_1_count = sum(1 for e in edges_out if e["hop_depth"] == 1)
-        hop_2_count = sum(1 for e in edges_out if e["hop_depth"] == 2)
+        edges_out = _dedupe_authorized_edges(edges_raw_auth)
+        hop_1_count = len({e["rel_id"] for e in edges_out if e["hop_depth"] == 1})
+        hop_2_count = len({e["rel_id"] for e in edges_out if e["hop_depth"] == 2})
         max_hop = 2 if hop_2_count > 0 else (1 if hop_1_count > 0 else 0)
+
+        ctx_inc = row["context_inclusion"]
+        if ctx_inc not in {"prefetch_injected", "tool_returned", "empty"}:
+            ctx_inc = None
+
+        selection_redacted = False
+        if (len(raw_sels) > 0 and len(sels_out) == 0) or (ctx_inc is None and len(sels_out) == 0):
+            ctx_inc = None
+            selection_redacted = True
 
         redacted_items_total += trace_redacted
         ts_utc = str(row["ts_utc"] or "")
         ts_athens = bridge_reader.to_athens_iso(ts_utc) or ts_utc
         date_athens = ts_athens[:10] if len(ts_athens) >= 10 else ""
         session_scoped = bool(row["session_scoped"])
-        redacted_only = session_scoped and not sels_out and not cands_out and trace_redacted > 0
+        redacted_only = (session_scoped or selection_redacted) and not sels_out and not cands_out and trace_redacted > 0
 
         timings_clean = {
             k: (round(float(raw_timings[k]), 3) if isinstance(raw_timings.get(k), (int, float)) else None)
@@ -514,10 +634,6 @@ def recall_traces_snapshot(
                 "format_ms",
             )
         }
-
-        ctx_inc = row["context_inclusion"]
-        if ctx_inc not in {"prefetch_injected", "tool_returned", "empty"}:
-            ctx_inc = None
 
         traces.append({
             "trace_id": str(row["trace_id"] or ""),
@@ -533,6 +649,7 @@ def recall_traces_snapshot(
             "traversed_edges": edges_out,
             "selected_facts": sels_out,
             "selected_count": len(sels_out),
+            "selection_redacted": selection_redacted,
             "hop_1_count": hop_1_count,
             "hop_2_count": hop_2_count,
             "max_hop": max_hop,
@@ -553,6 +670,7 @@ def recall_traces_snapshot(
         "score_definitions": dict(SCORE_DEFINITIONS),
         "traces": traces,
         "quality_dashboard": _compute_quality_dashboard(traces),
+        "truncated": truncated,
         "excluded_traces_count": excluded_channel_count + foreign_owner_rows,
         "redacted_items_total": redacted_items_total,
         "retention_cap": RETENTION_CAP,
@@ -570,8 +688,12 @@ def safe_check_summary(trace_snap: dict[str, Any]) -> dict[str, Any]:
         "tracing_enabled_in_config": trace_snap.get("tracing_enabled_in_config"),
         "db_present": trace_snap.get("db_present"),
         "trace_count": len(trace_snap.get("traces") or []),
+        "truncated": bool(trace_snap.get("truncated")),
         "excluded_traces_count": trace_snap.get("excluded_traces_count", 0),
         "redacted_items_total": trace_snap.get("redacted_items_total", 0),
+        "zero_result_count": qd.get("zero_result_count", 0),
+        "zero_result_denominator": qd.get("zero_result_denominator", 0),
+        "redacted_selection_count": qd.get("redacted_selection_count", 0),
         "median_latency_ms": lat.get("median"),
         "p95_latency_ms": lat.get("p95"),
         "db_size_bytes": trace_snap.get("db_size_bytes"),

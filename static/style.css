@@ -1675,8 +1675,32 @@ input[type="search"], select {
   border-top: 3px solid #10b981;
 }
 
+.line-observed-rejected {
+  border-top: 2px dashed #94a3b8;
+}
+
 .marker-obs {
   fill: #10b981;
+}
+
+.marker-obs-rej {
+  fill: #94a3b8;
+}
+
+.graph-edge-group.edge-observed-rejected .graph-edge-line {
+  stroke: #94a3b8;
+  stroke-width: 2.4px;
+  stroke-dasharray: 5 5;
+  opacity: 0.85;
+}
+
+.graph-edge-group.edge-observed-rejected .graph-edge-label {
+  fill: #cbd5e1;
+  font-weight: 600;
+  paint-order: stroke;
+  stroke: #0b1120;
+  stroke-width: 4px;
+  stroke-linejoin: round;
 }
 
 .graph-edge-group.edge-observed-1hop .graph-edge-line {

@@ -265,11 +265,13 @@ class Phase4RecallTraceExplorerTests(unittest.TestCase):
         self.assertTrue(sess_trace["redacted_only"])
         self.assertEqual(sess_trace["selected_count"], 0)
 
-        # Quality dashboard exact math
+        # Quality dashboard exact math (rt-session-only is redacted, NOT a genuine zero-result)
         qd = snap["quality_dashboard"]
         self.assertEqual(qd["sample_size"], 2)
-        self.assertEqual(qd["zero_result_count"], 1)
-        self.assertEqual(qd["zero_result_rate"], 0.5)
+        self.assertEqual(qd["redacted_selection_count"], 1)
+        self.assertEqual(qd["zero_result_count"], 0)
+        self.assertEqual(qd["zero_result_denominator"], 1)
+        self.assertEqual(qd["zero_result_rate"], 0.0)
         self.assertEqual(qd["latency_ms"]["median"], 15.0)
         self.assertEqual(qd["latency_ms"]["p95"], 19.5)
         self.assertIn("δεν αποτελούν απόδειξη", qd["accuracy_disclaimer"])
@@ -354,6 +356,159 @@ class Phase4RecallTraceExplorerTests(unittest.TestCase):
             self.assertEqual([e["stage"] for e in sel_edges], ["bounded_2hop", "bounded_2hop"])
         finally:
             conn.close()
+
+    # --- Phase 4 independent audit regression tests ---
+
+    def test_redacted_selection_distinguished_from_genuine_zero_result_with_exact_denominator(self) -> None:
+        home, prof = self._setup_home()
+        db = home / "astakos_memory" / "recall_traces.db"
+        mem_snap = {
+            "facts": [
+                {"id": "f-live", "entity": "Alpha", "memory_type": "fact", "applicable_channel": "", "effective_status": "active", "content": "Live fact."}
+            ],
+            "relations": [],
+            "historical_relations": [],
+        }
+        _seed_trace_db(
+            db,
+            [
+                {
+                    "trace_id": "rt-active", "ts_utc": "2026-12-18T10:00:00+00:00",
+                    "profile_id": prof, "owner_user_id": "owner1", "authorized_channel": "desktop",
+                    "candidates": [{"fact_id": "f-live", "rank": 1, "score": 0.8, "dense_score": 0.8, "fts_rank": 0, "exact_id_hits": 0}],
+                    "selected_fact_ids": ["f-live"], "context_inclusion": "prefetch_injected", "total_latency_ms": 10.0,
+                },
+                {
+                    "trace_id": "rt-genuine-empty", "ts_utc": "2026-12-18T10:01:00+00:00",
+                    "profile_id": prof, "owner_user_id": "owner1", "authorized_channel": "desktop",
+                    "candidates": [], "selected_fact_ids": [], "context_inclusion": "empty", "total_latency_ms": 8.0,
+                },
+                {
+                    # Simulates a trace where the recalled fact was forgotten & DB still had prefetch_injected
+                    "trace_id": "rt-forgotten-sel", "ts_utc": "2026-12-18T10:02:00+00:00",
+                    "profile_id": prof, "owner_user_id": "owner1", "authorized_channel": "desktop",
+                    "candidates": [{"fact_id": "f-gone", "rank": 1, "score": 0.8, "dense_score": 0.8, "fts_rank": 0, "exact_id_hits": 0}],
+                    "selected_fact_ids": ["f-gone"], "context_inclusion": "prefetch_injected", "total_latency_ms": 12.0,
+                },
+            ],
+        )
+        snap = recall_trace_reader.recall_traces_snapshot(
+            home, mem_snap, self._ctx(prof), verified_channels={"desktop", "telegram"}
+        )
+        by_id = {t["trace_id"]: t for t in snap["traces"]}
+        self.assertIsNone(by_id["rt-forgotten-sel"]["context_inclusion"])
+        self.assertTrue(by_id["rt-forgotten-sel"]["selection_redacted"])
+        self.assertFalse(by_id["rt-genuine-empty"]["selection_redacted"])
+
+        qd = snap["quality_dashboard"]
+        self.assertEqual(qd["sample_size"], 3)
+        self.assertEqual(qd["redacted_selection_count"], 1)
+        self.assertEqual(qd["zero_result_count"], 1)
+        self.assertEqual(qd["zero_result_denominator"], 2)
+        self.assertEqual(qd["zero_result_rate"], 0.5)
+
+    def test_deduplicated_edges_aborted_overflow_and_rescued_rejections_in_quality_dashboard(self) -> None:
+        home, prof = self._setup_home()
+        db = home / "astakos_memory" / "recall_traces.db"
+        mem_snap = {
+            "facts": [
+                {"id": "f1", "entity": "Vortex", "memory_type": "fact", "applicable_channel": "", "effective_status": "active", "content": "Vortex hosted on Atlas."},
+                {"id": "f2", "entity": "Atlas", "memory_type": "fact", "applicable_channel": "", "effective_status": "active", "content": "Atlas uses Cedar."},
+            ],
+            "relations": [
+                {"id": "r1", "source_fact_id": "f1", "subject_entity_id": "e-v", "object_entity_id": "e-a", "subject_name": "Vortex", "object_name": "Atlas", "predicate": "hosted_on", "polarity": "positive", "effective_status": "active"},
+                {"id": "r2", "source_fact_id": "f2", "subject_entity_id": "e-a", "object_entity_id": "e-c", "subject_name": "Atlas", "object_name": "Cedar", "predicate": "uses", "polarity": "positive", "effective_status": "active"},
+            ],
+            "historical_relations": [],
+        }
+        _seed_trace_db(
+            db,
+            [
+                {
+                    "trace_id": "rt-dup-legacy", "ts_utc": "2026-12-18T11:00:00+00:00",
+                    "profile_id": prof, "owner_user_id": "owner1", "authorized_channel": "desktop",
+                    "traversed_edges": [
+                        {"rel_id": "r1", "source_fact_id": "f1", "subject_entity_id": "e-v", "object_entity_id": "e-a", "predicate": "hosted_on", "direction": "outgoing", "hop_depth": 1, "stage": "structured_1hop", "selected": False},
+                        {"rel_id": "r1", "source_fact_id": "f1", "subject_entity_id": "e-v", "object_entity_id": "e-a", "predicate": "hosted_on", "direction": "outgoing", "hop_depth": 1, "stage": "bounded_2hop", "selected": True},
+                        {"rel_id": "r2", "source_fact_id": "f2", "subject_entity_id": "e-a", "object_entity_id": "e-c", "predicate": "uses", "direction": "outgoing", "hop_depth": 2, "stage": "bounded_2hop", "selected": False},
+                    ],
+                    "rejections": [
+                        {"fact_id": "f1", "reason_code": "precision", "stage": "direct_rescued_by_bridge", "rescued": True},
+                        {"fact_id": "f2", "reason_code": "below_confidence_floor", "stage": "gate_select", "rescued": False},
+                    ],
+                    "selected_fact_ids": ["f1"], "context_inclusion": "prefetch_injected", "total_latency_ms": 15.0,
+                },
+                {
+                    "trace_id": "rt-ov", "ts_utc": "2026-12-18T11:01:00+00:00",
+                    "profile_id": prof, "owner_user_id": "owner1", "authorized_channel": "desktop",
+                    "rejections": [{"fact_id": "", "reason_code": "bounded_overflow", "stage": "bounded_2hop"}],
+                    "selected_fact_ids": [], "context_inclusion": "empty", "total_latency_ms": 11.0,
+                },
+            ],
+        )
+        snap = recall_trace_reader.recall_traces_snapshot(
+            home, mem_snap, self._ctx(prof), verified_channels={"desktop", "telegram"}
+        )
+        tr = next(t for t in snap["traces"] if t["trace_id"] == "rt-dup-legacy")
+        self.assertEqual(len(tr["traversed_edges"]), 2)
+        self.assertEqual(tr["hop_1_count"], 1)
+        self.assertEqual(tr["hop_2_count"], 1)
+        e1 = next(e for e in tr["traversed_edges"] if e["rel_id"] == "r1")
+        self.assertTrue(e1["selected"])
+        self.assertEqual(e1["stages"], ["structured_1hop", "bounded_2hop"])
+
+        qd = snap["quality_dashboard"]
+        self.assertEqual(qd["relationship_outcomes"]["total_traversed_edges"], 2)
+        self.assertEqual(qd["relationship_outcomes"]["total_selected_edges"], 1)
+        self.assertEqual(qd["relationship_outcomes"]["total_unselected_edges"], 1)
+        self.assertEqual(qd["relationship_outcomes"]["traces_with_aborted_overflow"], 1)
+        self.assertEqual(qd["rescued_count"], 1)
+        self.assertNotIn("precision", qd["filtering_reasons"])
+        self.assertIn("below_confidence_floor", qd["filtering_reasons"])
+
+    def test_over_500_owner_rows_reports_truncated_not_foreign_owner(self) -> None:
+        home, prof = self._setup_home()
+        db = home / "astakos_memory" / "recall_traces.db"
+        rows = [
+            {
+                "trace_id": f"rt-o-{i}", "ts_utc": "2026-12-18T12:00:00+00:00",
+                "profile_id": prof, "owner_user_id": "owner1", "authorized_channel": "desktop",
+                "selected_fact_ids": [], "context_inclusion": "empty", "total_latency_ms": 5.0,
+            }
+            for i in range(505)
+        ]
+        for j in range(2):
+            rows.append({
+                "trace_id": f"rt-f-{j}", "ts_utc": "2026-12-18T12:00:00+00:00",
+                "profile_id": prof, "owner_user_id": "foreign-owner", "authorized_channel": "desktop",
+                "selected_fact_ids": [], "context_inclusion": "empty", "total_latency_ms": 5.0,
+            })
+        _seed_trace_db(db, rows)
+
+        snap = recall_trace_reader.recall_traces_snapshot(
+            home, {"facts": [], "relations": [], "historical_relations": []},
+            self._ctx(prof), verified_channels={"desktop", "telegram"},
+        )
+        self.assertEqual(len(snap["traces"]), 500)
+        self.assertTrue(snap["truncated"])
+        self.assertEqual(snap["excluded_traces_count"], 2)
+
+    def test_symlink_or_reparse_point_trace_db_rejected_fail_closed(self) -> None:
+        import os, subprocess
+        home, prof = self._setup_home()
+        junc_target = self._setup_home()[0] / "astakos_memory"
+        _seed_trace_db(junc_target / "recall_traces.db", [])
+
+        alt_home = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: shutil.rmtree(alt_home, ignore_errors=True))
+        junc_dir = alt_home / "astakos_memory"
+        subprocess.run(["cmd", "/c", "mklink", "/J", str(junc_dir), str(junc_target)], check=True, capture_output=True)
+        res = recall_trace_reader.recall_traces_snapshot(
+            alt_home, {"facts": [], "relations": [], "historical_relations": []},
+            self._ctx(prof), verified_channels={"desktop"},
+        )
+        self.assertEqual(res["status"], "unavailable")
+        self.assertEqual(res["reason"], "unsafe_trace_db_path")
 
 
 if __name__ == "__main__":

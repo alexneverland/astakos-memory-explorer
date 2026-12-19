@@ -274,7 +274,8 @@
             <select id="rec-result">
               <option value="all">Όλες</option>
               <option value="with_selected">Με επιλογή (&gt;0)</option>
-              <option value="zero_result">Μηδενικό αποτέλεσμα (0)</option>
+              <option value="zero_result">Γνήσιο μηδενικό (0)</option>
+              <option value="redacted_selection">Αποκρυμμένο / Μη διαθέσιμο</option>
             </select>
           </label>
           <div class="field-actions">
@@ -422,7 +423,8 @@
           <span class="legend-item"><i class="line line-negated"></i> Ρητή άρνηση (negated)</span>
           <span class="legend-item"><i class="line line-historical"></i> Ιστορική / ληγμένη</span>
           <span class="legend-item"><i class="line line-path"></i> Χειροκίνητη διαδρομή (όχι agent recall)</span>
-          <span class="legend-item"><i class="line line-observed"></i> Παρατηρημένη διαδρομή ανάκλησης (trace)</span>
+          <span class="legend-item"><i class="line line-observed"></i> Παρατηρημένη επιλεγμένη ακμή</span>
+          <span class="legend-item"><i class="line line-observed-rejected"></i> Παρατηρημένη (εξερευνήθηκε · απορρίφθηκε)</span>
           <span id="graph-summary" class="muted-note"></span>
         </div>
         <div id="graph-recall-note" class="muted-note graph-honesty-note"></div>
@@ -459,6 +461,9 @@
               </marker>
               <marker id="arrow-obs" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
                 <path d="M 0 1.5 L 9 5 L 0 8.5 z" class="marker-obs"></path>
+              </marker>
+              <marker id="arrow-obs-rej" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M 0 1.5 L 9 5 L 0 8.5 z" class="marker-obs-rej"></path>
               </marker>
             </defs>
             <g id="graph-viewport" transform="translate(0, 0) scale(1)">

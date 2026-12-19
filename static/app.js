@@ -1426,6 +1426,10 @@
     if (br && br.status === "ok" && br.events_truncated) {
       truncParts.push("Η λίστα συμβάντων Bridge περικόπηκε στο όριο στιγμιότυπου.");
     }
+    const rtTrunc = snap && snap.recall_traces;
+    if (rtTrunc && rtTrunc.status === "ok" && rtTrunc.truncated) {
+      truncParts.push("Η λίστα ιχνών ανάκλησης περικόπηκε στα 500 πιο πρόσφατα ίχνη.");
+    }
     if (truncParts.length) {
       dom["truncation-message"].textContent = truncParts.join(" ");
       dom["truncation-banner"].hidden = false;
@@ -1985,8 +1989,11 @@
     const factById = new Map(snap.facts.map((item) => [item.id, item]));
 
     const combinedRels = f.showHistorical
-      ? [...(snap.relations || []), ...(snap.historical_relations || [])]
-      : [...(snap.relations || [])];
+      ? [
+        ...(snap.relations || []).map((r) => ({ ...r, _isHistoricalEdge: false })),
+        ...(snap.historical_relations || []).map((r) => ({ ...r, _isHistoricalEdge: true })),
+      ]
+      : (snap.relations || []).map((r) => ({ ...r, _isHistoricalEdge: false }));
 
     const allPredicates = Array.from(new Set(combinedRels.map((r) => r.predicate).filter(Boolean))).sort();
     const allChannels = Array.from(new Set([
@@ -1995,7 +2002,7 @@
     ])).sort();
 
     const baseEdges = combinedRels.filter((edge) => {
-      const isHist = edge.effective_status && edge.effective_status !== "active";
+      const isHist = Boolean(edge._isHistoricalEdge) || (edge.effective_status && edge.effective_status !== "active");
       if (!isHist && !activeById.has(edge.source_fact_id)) {
         return false;
       }
@@ -2531,6 +2538,27 @@
     }
     const pairSeen = new Map();
 
+    // Compute layout centroid so edge labels push outward away from triangle/cycle interiors.
+    let gCx = 0;
+    let gCy = 0;
+    let gCnt = 0;
+    for (const node of model.nodes) {
+      const np = layout.get(node.id);
+      if (np && node.connected) {
+        gCx += np.x;
+        gCy += np.y;
+        gCnt += 1;
+      }
+    }
+    if (gCnt > 0) {
+      gCx /= gCnt;
+      gCy /= gCnt;
+    } else {
+      gCx = 480;
+      gCy = 300;
+    }
+    const placedLabels = [];
+
     for (const e of model.edges) {
       const sk = e.subject_entity_id || ("name:" + foldGreek(e.subject_name));
       const ok = e.object_entity_id || ("name:" + foldGreek(e.object_name));
@@ -2561,19 +2589,41 @@
       const isHighlighted = !activeObserved && state.graphHighlightedPathEdgeIds.has(e.id);
       const obsEdge = observedEdgeMap.get(e.id) || null;
       const isObsDimmed = Boolean(activeObserved && !obsEdge);
-      const isHistorical = Boolean(e.effective_status && e.effective_status !== "active");
-      const obsCls = obsEdge ? (obsEdge.hop_depth >= 2 ? " edge-observed-2hop" : " edge-observed-1hop") : (isObsDimmed ? " edge-dimmed" : "");
+      const isHistorical = Boolean(e._isHistoricalEdge) || Boolean(e.effective_status && e.effective_status !== "active");
+      const obsCls = obsEdge
+        ? (obsEdge.selected
+          ? (obsEdge.hop_depth >= 2 ? " edge-observed-2hop" : " edge-observed-1hop")
+          : " edge-observed-rejected")
+        : (isObsDimmed ? " edge-dimmed" : "");
       const g = svgEl("g", {
         class: "graph-edge-group " + (e.polarity === "negated" ? "edge-negated" : "edge-positive") + (isHistorical ? " edge-historical" : "") + (isSelected ? " edge-selected" : "") + (isHighlighted ? " edge-highlighted" : "") + obsCls,
         tabindex: "0", role: "button",
-        "aria-label": `${e.subject_name} ${e.predicate} ${e.object_name} (${e.polarity}${obsEdge ? ", observed " + obsEdge.hop_depth + "-hop" : ""}${isHistorical ? ", " + e.effective_status : ""})`,
+        "aria-label": `${e.subject_name} ${e.predicate} ${e.object_name} (${e.polarity}${obsEdge ? ", observed " + obsEdge.hop_depth + "-hop" + (obsEdge.selected ? " selected" : " rejected") : ""}${isHistorical ? ", " + e.effective_status : ""})`,
       });
-      const markerRef = obsEdge ? "url(#arrow-obs)" : ((isSelected || isHighlighted) ? "url(#arrow-sel)" : (e.polarity === "negated" ? "url(#arrow-neg)" : "url(#arrow-pos)"));
+      const markerRef = obsEdge
+        ? (obsEdge.selected ? "url(#arrow-obs)" : "url(#arrow-obs-rej)")
+        : ((isSelected || isHighlighted) ? "url(#arrow-sel)" : (e.polarity === "negated" ? "url(#arrow-neg)" : "url(#arrow-pos)"));
       g.appendChild(svgEl("path", { d: dPath, class: "graph-edge-hit" }));
       g.appendChild(svgEl("path", { d: dPath, class: "graph-edge-line", "marker-end": markerRef }));
-      const lx = (sx + 2 * cx + ex) / 4 + (-uy) * (obsEdge ? 14 : 0);
-      const ly = (sy + 2 * cy + ey) / 4 + ux * (obsEdge ? 14 : 0) - 4;
-      const edgeText = (e.polarity === "negated" ? "NOT " + e.predicate : e.predicate) + (obsEdge ? ` [${obsEdge.hop_depth}-hop]` : "");
+      const midX = (sx + 2 * cx + ex) / 4;
+      const midY = (sy + 2 * cy + ey) / 4;
+      let nx = -uy;
+      let ny = ux;
+      if (gCnt > 1 && (nx * (midX - gCx) + ny * (midY - gCy)) < 0) {
+        nx = -nx;
+        ny = -ny;
+      }
+      const off = obsEdge ? 22 : 10;
+      let lx = midX + nx * off;
+      let ly = midY + ny * off;
+      for (const prev of placedLabels) {
+        if (Math.abs(lx - prev.x) < 92 && Math.abs(ly - prev.y) < 16) {
+          ly += (ly >= gCy ? 18 : -18);
+        }
+      }
+      placedLabels.push({ x: lx, y: ly });
+      const edgeText = (e.polarity === "negated" ? "NOT " + e.predicate : e.predicate)
+        + (obsEdge ? (obsEdge.selected ? ` [${obsEdge.hop_depth}-hop]` : ` [${obsEdge.hop_depth}-hop · rej]`) : "");
       g.appendChild(svgEl("text", { x: lx.toFixed(1), y: ly.toFixed(1), class: "graph-edge-label" }, edgeText));
       const selectEdge = (ev) => {
         ev.stopPropagation();
@@ -3954,13 +4004,31 @@
   }
 
   function openObservedTraceInGraph(traceId) {
+    const snap = state.snapshot;
+    const rt = (snap && snap.recall_traces) || {};
+    const trace = (rt.traces || []).find((t) => t.trace_id === traceId) || null;
+    const activeRelIds = new Set(((snap && snap.relations) || []).map((r) => r.id));
+    const histRelIds = new Set(((snap && snap.historical_relations) || []).map((r) => r.id));
+    const needsHistorical = Boolean(
+      trace && (trace.traversed_edges || []).some((e) => !activeRelIds.has(e.rel_id) && histRelIds.has(e.rel_id))
+    );
     state.observedTraceId = traceId;
     state.graphSelectedNode = null;
     state.graphSelectedEdgeId = null;
     state.graphHighlightedPathEdgeIds.clear();
     state.graphHighlightedPathNodeIds.clear();
+    state.graphFilters.search = "";
+    state.graphFilters.polarity = "all";
+    state.graphFilters.predicate = "all";
+    state.graphFilters.channel = "all";
     state.graphFilters.hopMode = "all";
+    state.graphFilters.showHistorical = needsHistorical;
+    dom["graph-search"].value = "";
+    dom["graph-polarity"].value = "all";
+    dom["graph-predicate"].value = "all";
+    dom["graph-channel"].value = "all";
     dom["graph-hop-mode"].value = "all";
+    dom["graph-show-historical"].checked = needsHistorical;
     setActiveTab("graph");
   }
 
@@ -3976,8 +4044,10 @@
       if (f.latency === "25to100" && !(lat >= 25 && lat <= 100)) return false;
       if (f.latency === "gt100" && !(lat > 100)) return false;
       const sel = Number(t.selected_count ?? 0);
+      const isRedacted = Boolean(t.selection_redacted) || (sel === 0 && !t.context_inclusion);
       if (f.result === "with_selected" && sel <= 0) return false;
-      if (f.result === "zero_result" && sel > 0) return false;
+      if (f.result === "zero_result" && !(sel === 0 && t.context_inclusion === "empty" && !isRedacted)) return false;
+      if (f.result === "redacted_selection" && !isRedacted) return false;
       return true;
     });
   }
@@ -4003,6 +4073,8 @@
 
     if (trace.redacted_only) {
       pane.appendChild(el("div", "redacted-notice", "Αυτό το ίχνος αφορά session-scoped ή διαγραμμένες μνήμες. Δεν εκτίθενται αναγνωριστικά, περιεχόμενο ή διαδρομές."));
+    } else if (trace.selection_redacted) {
+      pane.appendChild(el("div", "redacted-notice", "Η επιλεγμένη μνήμη έχει διαγραφεί ή δεν είναι πλέον εξουσιοδοτημένη. Το ίχνος δεν μετράται ως γνήσιο μηδενικό αποτέλεσμα."));
     }
 
     const kv = el("div", "kv-grid");
@@ -4075,9 +4147,10 @@
       for (const e of edges) {
         const ec = el("div", "rec-edge-card" + (e.selected ? " is-selected" : ""));
         const top = el("div", "detail-title-row");
-        top.appendChild(el("span", "badge badge-observed", `${e.hop_depth}-hop · ${e.direction}`));
-        top.appendChild(el("span", "pill", e.stage));
-        if (e.selected) top.appendChild(el("span", "badge badge-active", "επιλεγμένη διαδρομή"));
+        top.appendChild(el("span", e.selected ? "badge badge-observed" : "badge badge-neutral", `${e.hop_depth}-hop · ${e.direction}`));
+        const stageList = Array.isArray(e.stages) && e.stages.length ? e.stages : [e.stage];
+        top.appendChild(el("span", "pill", stageList.join(" → ")));
+        top.appendChild(el("span", e.selected ? "badge badge-active" : "badge badge-warn", e.selected ? "επιλεγμένη διαδρομή" : "εξερευνήθηκε · απορρίφθηκε"));
         ec.appendChild(top);
         ec.appendChild(el("div", null, `${e.subject_name} —${e.predicate}→ ${e.object_name}`));
         if (e.source_preview) ec.appendChild(el("div", "muted-note", e.source_preview));
@@ -4154,7 +4227,12 @@
       for (const r of rejs) {
         const tr = document.createElement("tr");
         tr.appendChild(el("td", "rec-score-cell", r.stage));
-        tr.appendChild(el("td", "rec-score-cell", r.reason_code));
+        const tdCode = document.createElement("td");
+        tdCode.appendChild(el("span", "rec-score-cell", r.reason_code));
+        if (r.rescued) {
+          tdCode.appendChild(el("span", "badge badge-info", " διασώθηκε (bridge)"));
+        }
+        tr.appendChild(tdCode);
         const tdM = document.createElement("td");
         if (r.fact_id) {
           const btn = el("button", "link-btn", r.content_preview || r.fact_id);
@@ -4216,10 +4294,13 @@
     const lat = qd.latency_ms || {};
     const c2s = qd.candidate_to_selection || {};
     const hops = qd.hop_usage || {};
+    const zDenom = qd.zero_result_denominator ?? qd.sample_size ?? 0;
+    const redSel = qd.redacted_selection_count ?? 0;
+    const zLabel = `${qd.zero_result_count ?? 0}/${zDenom}${qd.zero_result_rate !== null && qd.zero_result_rate !== undefined ? ` (${Math.round(qd.zero_result_rate * 100)}%)` : ""}${redSel > 0 ? ` · ${redSel} αποκρ.` : ""}`;
     const kpiItems = [
-      ["Σύνολο Ιχνών", String(qd.sample_size ?? 0), "kpi-accent"],
+      ["Σύνολο Ιχνών", String(qd.sample_size ?? 0) + (rt.truncated ? "+" : ""), "kpi-accent"],
       ["Συχνότητα / ημέρα", qd.recall_frequency_per_day !== null && qd.recall_frequency_per_day !== undefined ? String(qd.recall_frequency_per_day) : "—", "kpi-accent"],
-      ["Μηδενικά αποτελέσματα", `${qd.zero_result_count ?? 0}${qd.zero_result_rate !== null && qd.zero_result_rate !== undefined ? ` (${Math.round(qd.zero_result_rate * 100)}%)` : ""}`, (qd.zero_result_count || 0) > 0 ? "kpi-expired" : "kpi-active"],
+      ["Γνήσια μηδενικά (παρονομαστής)", zLabel, (qd.zero_result_count || 0) > 0 ? "kpi-expired" : "kpi-active"],
       ["Λόγος επιλογής", `${c2s.total_selected ?? 0}/${c2s.total_candidates ?? 0}${c2s.ratio !== null && c2s.ratio !== undefined ? ` (${c2s.ratio})` : ""}`, "kpi-future"],
       ["Διάμεσος / p95 ms", `${lat.median ?? "—"} / ${lat.p95 ?? "—"}`, "kpi-future"],
       ["Χρήση 1-hop / 2-hop", `${hops.traces_with_1hop ?? 0} / ${hops.traces_with_2hop ?? 0}`, "kpi-active"],
@@ -4232,13 +4313,16 @@
     }
 
     renderDistBars(bdHost, "Κατανομή Στρατηγικών Ανάκτησης", qd.strategy_distribution, "fill-green");
-    renderDistBars(bdHost, "Κυριότεροι Λόγοι Φιλτραρίσματος", qd.filtering_reasons, "fill-warn");
+    renderDistBars(bdHost, "Κυριότεροι Λόγοι Τελικού Φιλτραρίσματος", qd.filtering_reasons, "fill-warn");
     const relOut = qd.relationship_outcomes || {};
     renderDistBars(bdHost, "Αποτελέσματα Σχέσεων σε Ανακλήσεις", {
       "traces_with_traversal": relOut.traces_with_traversal || 0,
       "traces_with_selected_edges": relOut.traces_with_selected_edges || 0,
+      "traces_with_aborted_overflow": relOut.traces_with_aborted_overflow || 0,
       "total_traversed_edges": relOut.total_traversed_edges || 0,
       "total_selected_edges": relOut.total_selected_edges || 0,
+      "total_unselected_edges": relOut.total_unselected_edges || 0,
+      "rescued_bridge_anchors": qd.rescued_count || 0,
     }, "");
 
     const allTraces = rt.traces || [];
