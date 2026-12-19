@@ -2,6 +2,26 @@
 
 Το **Astakos Explorer** είναι ένα αυτόνομο, τοπικό, **μόνο-ανάγνωσης (read-only)** εργαλείο παρατηρησιμότητας και επιθεώρησης για το **Astakos Memory (schema v3)** και το **Astakos Follow-up Bridge (schema v6)**. Δεν τροποποιεί το Astakos Memory, το Astakos Follow-up Bridge, το Hermes Agent ή καμία παραγωγική βάση δεδομένων.
 
+
+## Quick start (English)
+
+Astakos Memory Explorer is a local, read-only browser dashboard for [Astakos Memory](https://github.com/alexneverland/astakos-memory) and the optional [Follow-up Bridge](https://github.com/alexneverland/astakos-followup-bridge). The interface is currently Greek. This first public release candidate targets Memory v0.2.0-rc.2 (schema 3) and Bridge v0.1.0-rc.1 (schema 6).
+
+Requires Python 3.11+ and an existing local Hermes installation with Astakos Memory and a verified desktop owner link. No npm, CDN, or additional Explorer packages are needed.
+
+    python server.py --check
+    python server.py --open
+
+On Windows, launch.bat is an equivalent launcher. For a non-default Hermes home, pass --home PATH. The server binds to loopback only; do not expose it on the network. It never writes Memory/Bridge data. Stop it with Ctrl+C.
+
+For tests, clone the matching Memory source beside this repository, or set ASTAKOS_MEMORY_REPO to its path. Run using the compatible Memory/Hermes Python environment:
+
+    python -m unittest discover -s tests -p "test_*.py" -v
+
+The recall trace inspector is optional; use the Memory CLI for authorization (disabled by default). Read the Memory rollback guide before downgrading. Zero-result and code-graph recalls are not traced; telemetry is not a measure of factual accuracy.
+
+License: MIT.
+
 ---
 
 ## Αρχιτεκτονική & Ασφάλεια
@@ -86,7 +106,7 @@ python server.py --open
 
 ## Περιορισμοί
 
-- Τα per-turn recall traces απαιτούν ρητή opt-in ενεργοποίηση (`"recall_tracing_enabled": true`) στο `astakos_memory/config.json`. Από προεπιλογή είναι απενεργοποιημένα και εμφανίζονται ως μη διαθέσιμα.
+- Per-turn recall tracing is disabled by default. Enable it explicitly using the Astakos Memory installer CLI; changing config.json does not authorize tracing.
 - Το `prefetch_injected` / `tool_returned` δείχνει μόνο ότι οι μνήμες επιστράφηκαν στο context/εργαλείο — δεν παρατηρείται εσωτερική χρήση από το LLM.
 - Ανεξάρτητα read-only snapshots (όχι cross-DB transaction).
 - Χωρίς εγγραφή, επεξεργασία, επαναπρογραμματισμό, ακύρωση ή αποστολή ειδοποιήσεων.
