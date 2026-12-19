@@ -736,6 +736,21 @@ class BridgeMonitorTests(unittest.TestCase):
         finally:
             conn.close()
 
+    def test_last_sent_summary_requires_independent_source_authorization(self):
+        for source in ("f-forgotten", "f-foreign", "f-session", "missing", None, "f-sup-1"):
+            with closing(sqlite3.connect(str(self.bridge_db))) as conn:
+                conn.execute("UPDATE followups SET last_sent_fact_id=?,last_sent_summary=? WHERE id='fu-ok'", (source, "HISTORICAL_DELIVERY_SENTINEL"))
+                conn.commit()
+            snap = server.home_snapshot(self.home, now="2026-12-18T15:00:00+00:00")
+            row = next(f for f in snap["bridge"]["followups"] if f["id"] == "fu-ok")
+            self.assertTrue(row["source_authorized"])
+            if source == "f-sup-1":
+                self.assertEqual(row["last_sent_summary"], "HISTORICAL_DELIVERY_SENTINEL")
+            else:
+                self.assertIsNone(row["last_sent_fact_id"])
+                self.assertEqual(row["last_sent_summary"], "")
+                self.assertNotIn("HISTORICAL_DELIVERY_SENTINEL", json.dumps(snap))
+
     def test_bridge_authz_redaction_lineage_delivery_and_secret_stripping(self):
         snap = server.home_snapshot(self.home, now="2026-12-18T15:00:00+00:00")
         br = snap["bridge"]

@@ -1302,7 +1302,6 @@ def bridge_snapshot(
                 else:
                     source_state = str(eff or "unavailable")
                 title = _clean_text(r.get("title"), redact_fn, max_len=240)
-                last_sent_summary = _clean_text(r.get("last_sent_summary"), redact_fn, max_len=200)
                 bound_fact_id = raw_bf
                 raw_root = r.get("root_fact_id")
                 root_fact_id = raw_root if (raw_root and raw_root in auth_facts) else None
@@ -1315,6 +1314,7 @@ def bridge_snapshot(
                 src_sup_by = raw_sup if (raw_sup and raw_sup in auth_facts) else None
                 raw_lsf = r.get("last_sent_fact_id")
                 last_sent_fact_id = raw_lsf if (raw_lsf and raw_lsf in auth_facts) else None
+                last_sent_summary = _clean_text(r.get("last_sent_summary"), redact_fn, max_len=200) if last_sent_fact_id else ""
                 raw_df = r.get("dependency_fact_id")
                 dep_fact_id = raw_df if (raw_df and raw_df in auth_facts) else None
 
