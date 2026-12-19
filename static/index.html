@@ -1,0 +1,305 @@
+<!doctype html>
+<html lang="el">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Astakos Memory Explorer</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Μετάβαση στο κύριο περιεχόμενο</a>
+
+  <header class="app-header">
+    <div class="header-brand">
+      <div class="brand-row">
+        <span class="brand-mark" aria-hidden="true">◆</span>
+        <h1>Astakos Memory Explorer</h1>
+        <span id="mode-badge" class="badge badge-live">Ζωντανή Λειτουργία</span>
+      </div>
+      <div class="meta-strip">
+        <span id="scope-pill" class="pill">—</span>
+        <span id="schema-pill" class="pill">Σχήμα v3</span>
+        <span id="refresh-meta" class="meta-text" aria-live="polite">Αναμονή φόρτωσης…</span>
+      </div>
+    </div>
+
+    <div class="header-actions">
+      <label class="toggle-chip" for="auto-refresh-toggle">
+        <input id="auto-refresh-toggle" type="checkbox" checked>
+        <span>Αυτόματη ανανέωση (15s)</span>
+      </label>
+      <button id="refresh-btn" type="button" class="btn btn-primary">Ανανέωση</button>
+      <button id="demo-btn" type="button" class="btn btn-secondary" aria-pressed="false">Συνθετική Επίδειξη</button>
+    </div>
+  </header>
+
+  <div class="banner-stack" aria-live="polite">
+    <div id="demo-banner" class="banner banner-demo" hidden>
+      <strong>Συνθετική Επίδειξη (Μη-Πραγματικά Δεδομένα):</strong>
+      <span>Προβάλλονται αποκλειστικά φανταστικά παραδείγματα για δοκιμή διεπαφής και γράφου. Δεν τροποποιείται καμία παραγωγική βάση.</span>
+      <button id="exit-demo-btn" type="button" class="btn btn-small">Επιστροφή στα Ζωντανά Δεδομένα</button>
+    </div>
+    <div id="error-banner" class="banner banner-error" hidden>
+      <strong id="error-title">Αδυναμία ανάγνωσης</strong>
+      <span id="error-message"></span>
+    </div>
+    <div id="truncation-banner" class="banner banner-warn" hidden>
+      <strong>Περιορισμός στιγμιότυπου:</strong>
+      <span id="truncation-message"></span>
+    </div>
+  </div>
+
+  <nav class="tab-nav" role="tablist" aria-label="Ενότητες Explorer">
+    <button type="button" role="tab" class="tab-btn active" id="tab-overview" aria-selected="true" aria-controls="panel-overview" data-tab="overview">Επισκόπηση</button>
+    <button type="button" role="tab" class="tab-btn" id="tab-browser" aria-selected="false" aria-controls="panel-browser" data-tab="browser">Μνήμες</button>
+    <button type="button" role="tab" class="tab-btn" id="tab-graph" aria-selected="false" aria-controls="panel-graph" data-tab="graph">Γράφος Γνώσης</button>
+    <button type="button" role="tab" class="tab-btn" id="tab-timeline" aria-selected="false" aria-controls="panel-timeline" data-tab="timeline">Χρονολόγιο</button>
+    <button type="button" role="tab" class="tab-btn" id="tab-diagnostics" aria-selected="false" aria-controls="panel-diagnostics" data-tab="diagnostics">Διαγνωστικά</button>
+  </nav>
+
+  <main id="main-content" class="main-shell">
+    <!-- TAB 1: OVERVIEW -->
+    <section id="panel-overview" class="tab-panel" role="tabpanel" aria-labelledby="tab-overview">
+      <div class="kpi-grid" id="overview-kpis"></div>
+
+      <div class="panel-card metadata-bar" id="overview-meta-bar"></div>
+
+      <div class="charts-grid">
+        <article class="panel-card">
+          <div class="card-header">
+            <h2>Κατανομή Κατάστασης</h2>
+            <span id="chart-status-denom" class="muted-note"></span>
+          </div>
+          <div id="chart-statuses" class="svg-chart-host"></div>
+        </article>
+
+        <article class="panel-card">
+          <div class="card-header">
+            <h2>Κατανομή Τύπων Μνήμης</h2>
+            <span id="chart-type-denom" class="muted-note"></span>
+          </div>
+          <div id="chart-types" class="svg-chart-host"></div>
+        </article>
+
+        <article class="panel-card">
+          <div class="card-header">
+            <h2>Κύρια Πεδία (Domains)</h2>
+            <span id="chart-domain-denom" class="muted-note"></span>
+          </div>
+          <div id="chart-domains" class="svg-chart-host"></div>
+        </article>
+      </div>
+    </section>
+
+    <!-- TAB 2: MEMORY BROWSER -->
+    <section id="panel-browser" class="tab-panel" role="tabpanel" aria-labelledby="tab-browser" hidden>
+      <div class="toolbar panel-card">
+        <div class="filter-row">
+          <label class="field-group grow">
+            <span>Αναζήτηση (Ελληνικά / Greeklish / Αγγλικά)</span>
+            <input id="browser-search" type="search" placeholder="Κείμενο, οντότητα, κλειδί…" autocomplete="off">
+          </label>
+          <label class="field-group">
+            <span>Κατάσταση</span>
+            <select id="browser-status">
+              <option value="all">Όλες οι ορατές</option>
+              <option value="current_only">Μόνο τρέχουσες (active)</option>
+              <option value="historical_only">Ιστορικές / Ληγμένες</option>
+              <option value="active">active</option>
+              <option value="expired">expired</option>
+              <option value="superseded">superseded</option>
+              <option value="archived">archived</option>
+              <option value="future">future</option>
+            </select>
+          </label>
+          <label class="field-group">
+            <span>Τύπος</span>
+            <select id="browser-type"></select>
+          </label>
+          <label class="field-group">
+            <span>Οντότητα</span>
+            <select id="browser-entity"></select>
+          </label>
+          <label class="field-group">
+            <span>Πεδίο (Domain)</span>
+            <select id="browser-domain"></select>
+          </label>
+          <label class="field-group">
+            <span>Πηγή / Κανάλι Προέλευσης</span>
+            <select id="browser-origin"></select>
+          </label>
+          <label class="field-group">
+            <span>Επιβεβαίωση</span>
+            <select id="browser-verification"></select>
+          </label>
+          <label class="field-group">
+            <span>Ταξινόμηση</span>
+            <select id="browser-sort">
+              <option value="updated_desc">Πιο πρόσφατες</option>
+              <option value="updated_asc">Παλαιότερες</option>
+              <option value="confidence_desc">Υψηλότερη βεβαιότητα</option>
+              <option value="importance_desc">Υψηλότερη σπουδαιότητα</option>
+              <option value="recall_desc">Περισσότερες ανακλήσεις</option>
+              <option value="revision_desc">Υψηλότερη αναθεώρηση</option>
+            </select>
+          </label>
+          <div class="field-actions">
+            <button id="browser-reset" type="button" class="btn btn-small">Καθαρισμός</button>
+          </div>
+        </div>
+        <div class="toolbar-footer">
+          <span id="browser-count" class="muted-note">0 εγγραφές</span>
+          <div class="pager">
+            <button id="browser-prev" type="button" class="btn btn-small">Προηγούμενη</button>
+            <span id="browser-page-info" class="muted-note">Σελίδα 1/1</span>
+            <button id="browser-next" type="button" class="btn btn-small">Επόμενη</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="split-workspace">
+        <div id="browser-list" class="panel-card list-pane" role="listbox" aria-label="Λίστα μνημών (μόνο ανάγνωση)"></div>
+        <aside id="browser-detail" class="panel-card detail-pane" aria-live="polite" aria-label="Λεπτομέρειες επιλεγμένης μνήμης"></aside>
+      </div>
+    </section>
+
+    <!-- TAB 3: KNOWLEDGE GRAPH -->
+    <section id="panel-graph" class="tab-panel" role="tabpanel" aria-labelledby="tab-graph" hidden>
+      <div class="toolbar panel-card">
+        <div class="filter-row">
+          <label class="field-group grow">
+            <span>Φίλτρο οντότητας / σχέσης</span>
+            <input id="graph-search" type="search" placeholder="Όνομα οντότητας ή predicate…" autocomplete="off">
+          </label>
+          <label class="field-group">
+            <span>Πολικότητα</span>
+            <select id="graph-polarity">
+              <option value="all">Όλες (Θετικές &amp; Αρνητικές)</option>
+              <option value="positive">Μόνο θετικές (positive)</option>
+              <option value="negated">Μόνο αρνητικές (negated)</option>
+            </select>
+          </label>
+          <label class="field-group">
+            <span>Σχέση (Predicate)</span>
+            <select id="graph-predicate"></select>
+          </label>
+          <label class="toggle-chip">
+            <input id="graph-show-isolated" type="checkbox" checked>
+            <span>Απομονωμένες τρέχουσες οντότητες</span>
+          </label>
+          <div class="field-actions zoom-group">
+            <button id="graph-zoom-in" type="button" class="btn btn-small" aria-label="Μεγέθυνση">+</button>
+            <button id="graph-zoom-out" type="button" class="btn btn-small" aria-label="Σμίκρυνση">−</button>
+            <button id="graph-zoom-reset" type="button" class="btn btn-small">Επαναφορά</button>
+          </div>
+        </div>
+        <div class="legend-row">
+          <span class="legend-item"><i class="dot dot-connected"></i> Συνδεδεμένη οντότητα</span>
+          <span class="legend-item"><i class="dot dot-isolated"></i> Απομονωμένη οντότητα (τρέχουσα)</span>
+          <span class="legend-item"><i class="line line-positive"></i> Ρητή θετική σχέση</span>
+          <span class="legend-item"><i class="line line-negated"></i> Ρητή άρνηση (negated)</span>
+          <span id="graph-summary" class="muted-note"></span>
+        </div>
+      </div>
+
+      <div id="graph-empty-banner" class="banner banner-info" hidden>
+        <div>
+          <strong>0 ρητές συνδέσεις γράφου στο τρέχον στιγμιότυπο:</strong>
+          <span>Δεν υπάρχουν αποθηκευμένες ενεργές ακμές στον πίνακα σχέσεων, οπότε δεν επινοούνται συνδέσεις. Προβάλλονται μόνο οι απομονωμένες τρέχουσες οντότητες.</span>
+        </div>
+        <button id="graph-try-demo" type="button" class="btn btn-small btn-secondary">Δοκιμή Συνθετικής Επίδειξης</button>
+      </div>
+
+      <div class="split-workspace graph-workspace">
+        <div class="panel-card graph-canvas-wrap">
+          <svg id="graph-svg" class="graph-svg" viewBox="0 0 960 600" tabindex="0" role="img" aria-label="Διαδραστικός γράφος γνώσης (μόνο ανάγνωση). Χρησιμοποιήστε κύλιση ή +/- για ζουμ και σύρσιμο ή βέλη για μετακίνηση.">
+            <defs>
+              <marker id="arrow-pos" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M 0 1.5 L 9 5 L 0 8.5 z" class="marker-pos"></path>
+              </marker>
+              <marker id="arrow-neg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M 0 1.5 L 9 5 L 0 8.5 z" class="marker-neg"></path>
+              </marker>
+              <marker id="arrow-sel" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+                <path d="M 0 1.5 L 9 5 L 0 8.5 z" class="marker-sel"></path>
+              </marker>
+            </defs>
+            <g id="graph-viewport" transform="translate(0, 0) scale(1)">
+              <g id="graph-edges"></g>
+              <g id="graph-nodes"></g>
+            </g>
+          </svg>
+        </div>
+        <aside id="graph-inspector" class="panel-card detail-pane" aria-live="polite" aria-label="Επιθεωρητής επιλεγμένου κόμβου ή ακμής"></aside>
+      </div>
+    </section>
+
+    <!-- TAB 4: TIMELINE -->
+    <section id="panel-timeline" class="tab-panel" role="tabpanel" aria-labelledby="tab-timeline" hidden>
+      <div class="toolbar panel-card">
+        <div class="filter-row">
+          <label class="field-group grow">
+            <span>Αναζήτηση γεγονότος</span>
+            <input id="timeline-search" type="search" placeholder="Ενέργεια, πηγή, ID ή σχετική οντότητα…" autocomplete="off">
+          </label>
+          <label class="field-group">
+            <span>Ενέργεια (Action)</span>
+            <select id="timeline-action"></select>
+          </label>
+          <label class="field-group">
+            <span>Πηγή (Source)</span>
+            <select id="timeline-source"></select>
+          </label>
+          <div class="field-actions">
+            <button id="timeline-reset" type="button" class="btn btn-small">Καθαρισμός</button>
+          </div>
+        </div>
+        <div class="toolbar-footer">
+          <span id="timeline-count" class="muted-note">0 συμβάντα</span>
+          <span class="muted-note">Περιορισμένο σε εξουσιοδοτημένες, ορατές εγγραφές · χωρίς ωμές συνομιλίες ή prompts.</span>
+        </div>
+      </div>
+
+      <div id="timeline-list" class="panel-card timeline-list"></div>
+    </section>
+
+    <!-- TAB 5: DIAGNOSTICS -->
+    <section id="panel-diagnostics" class="tab-panel" role="tabpanel" aria-labelledby="tab-diagnostics" hidden>
+      <div class="banner banner-info">
+        <div>
+          <strong>Συγκεντρωτική τηλεμετρία προφίλ (μόνο αριθμητικά μεγέθη):</strong>
+          <span>Χωρίς αναγνωριστικά γύρου, provider/model, prompts ή ιδιωτικό κείμενο. Τα κανονικά αποτελέσματα curator διαχωρίζονται ρητά από τους μετρητές σχέσεων.</span>
+        </div>
+      </div>
+
+      <div class="diag-grid">
+        <article class="panel-card">
+          <div class="card-header">
+            <h2>Κανονικά Αποτελέσματα Curator</h2>
+            <span class="muted-note">outcome NOT LIKE 'relationship:%'</span>
+          </div>
+          <div id="diag-curator-host"></div>
+        </article>
+
+        <article class="panel-card">
+          <div class="card-header">
+            <h2>Μετρητές Σχέσεων (relationship_outcomes)</h2>
+            <span class="muted-note">SUM(ops_applied) ανά outcome</span>
+          </div>
+          <div id="diag-rel-host"></div>
+        </article>
+
+        <article class="panel-card diag-full">
+          <div class="card-header">
+            <h2>Κατάσταση Ορατών Σχέσεων (relationship_statuses)</h2>
+            <span class="muted-note">Εξουσιοδοτημένες ακμές ανά ενεργή/ιστορική κατάσταση</span>
+          </div>
+          <div id="diag-rel-status-host"></div>
+        </article>
+      </div>
+    </section>
+  </main>
+
+  <script src="/app.js" defer></script>
+</body>
+</html>
