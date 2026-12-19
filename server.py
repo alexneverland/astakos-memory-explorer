@@ -13,6 +13,8 @@ import sqlite3
 import time
 import webbrowser
 
+import bridge_reader
+
 ROOT = Path(__file__).resolve().parent
 DEFAULT_HOME = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "hermes"
 LIMIT = 3000
@@ -186,9 +188,12 @@ def snapshot(db, policy, ctx, now=None):
     finally:
         conn.close()
 
-def home_snapshot(home):
+def home_snapshot(home, now=None):
     policy, ctx = load_scope(home)
-    return snapshot(home / "astakos_memory" / "astakos_memory.db", policy, ctx)
+    mem_snap = snapshot(home / "astakos_memory" / "astakos_memory.db", policy, ctx, now=now)
+    mem_snap["display_timezone"] = "Europe/Athens"
+    mem_snap["bridge"] = bridge_reader.bridge_snapshot(home, mem_snap, policy, ctx, now=mem_snap["as_of"])
+    return mem_snap
 
 def validate_static_assets(root=ROOT):
     static_dir = Path(root) / "static"
@@ -275,11 +280,20 @@ def main():
     if args.check:
         result = home_snapshot(args.home)
         print(json.dumps({
-            k: result[k]
-            for k in ("schema", "scope", "statuses", "relationship_statuses", "relationship_outcomes", "duration_ms")
-        }))
+            **{
+                k: result[k]
+                for k in ("schema", "scope", "display_timezone", "statuses", "relationship_statuses", "relationship_outcomes", "duration_ms")
+            },
+            "bridge": bridge_reader.safe_check_summary(result.get("bridge") or {}),
+        }, ensure_ascii=False))
         print("Visible records:", len(result["facts"]), "Explicit relations:", len(result["relations"]),
               "Authorized history events:", len(result["events"]))
+        br = result.get("bridge") or {}
+        if br.get("status") == "ok":
+            print("Bridge followups:", len(br["followups"]), "Attempts:", len(br["attempts"]),
+                  "Receipt evidence:", len(br["receipt_evidence"]), "Bridge events:", len(br["events"]))
+        else:
+            print("Bridge unavailable:", br.get("reason"))
         return
     serve(args.home, args.port, args.open)
 

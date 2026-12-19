@@ -4,6 +4,81 @@
   const PAGE_SIZE = 50;
   const POLL_MS = 15000;
   const SVG_NS = "http://www.w3.org/2000/svg";
+  const DISPLAY_TZ = "Europe/Athens";
+
+  const ATHENS_FMT = new Intl.DateTimeFormat("el-GR", {
+    timeZone: DISPLAY_TZ,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    timeZoneName: "short",
+  });
+
+  const ATHENS_FMT_SEC = new Intl.DateTimeFormat("el-GR", {
+    timeZone: DISPLAY_TZ,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    timeZoneName: "short",
+  });
+
+  const DELIVERY_LABELS = {
+    confirmed: ["Επιβεβαιωμένη (receipt)", "badge-active"],
+    scheduled: ["Προγραμματισμένη", "badge-info"],
+    attempted_unconfirmed: ["Απόπειρα (χωρίς επιβεβαίωση)", "badge-warn"],
+    uncertain_unconfirmed: ["Αβέβαιη (μη επιβεβαιωμένη)", "badge-uncertain_sent"],
+    refused: ["Απορρίφθηκε (refused)", "badge-error"],
+    failed: ["Απέτυχε (failed)", "badge-error"],
+    none: ["Χωρίς αποστολή", "badge-neutral"],
+  };
+
+  const SOURCE_STATE_LABELS = {
+    bound_current: ["Ενεργή & συγχρονισμένη", "badge-active"],
+    revision_changed: ["Αλλαγή αναθεώρησης", "badge-warn"],
+    superseded: ["Αντικατεστημένη (superseded)", "badge-superseded"],
+    expired: ["Ληγμένη", "badge-expired"],
+    archived: ["Αρχειοθετημένη", "badge-archived"],
+    future: ["Μελλοντική", "badge-future"],
+    missing_or_unauthorized: ["Μη διαθέσιμη / Μη εξουσιοδοτημένη", "badge-error"],
+  };
+
+  const LIFECYCLE_STAGES = [
+    { key: "memory", label: "Πηγή Μνήμης" },
+    { key: "candidate", label: "Ανίχνευση Υποψηφίου" },
+    { key: "enrollment", label: "Εγγραφή (Enrollment)" },
+    { key: "review", label: "Προγραμματισμένος Έλεγχος" },
+    { key: "decision", label: "Απόφαση Αποστολής" },
+    { key: "attempt", label: "Απόπειρα Αποστολής" },
+    { key: "receipt", label: "Απόδειξη (Receipt)" },
+    { key: "reconciliation", label: "Συμφιλίωση" },
+    { key: "outcome", label: "Ολοκλήρωση / Επαναπρογρ." },
+  ];
+
+  const STAGE_EVENT_MAP = {
+    memory: ["CREATED", "FACT_BECAME_VALID", "FACT_FUTURE_VALID", "FACT_CONTENT_DRIFT", "FACT_VALIDITY_EXPIRED", "FACT_ARCHIVED", "FACT_FORGOTTEN", "FACT_MISSING_OR_REVOKED"],
+    candidate: ["CANDIDATE_RECONCILED", "CANDIDATE_HELD_RECHECK", "CANDIDATE_STALE_EXPIRED", "CANDIDATE_ORPHAN_QUARANTINE"],
+    enrollment: ["CREATED", "REVIEW_ENROLLED", "REVIEW_UNENROLLED"],
+    review: ["REVIEW_ENROLLED", "OWNER_SCHEDULE_CHANGED", "LEASE_EXPIRED_RECLAIMED"],
+    decision: ["CLAIMED", "SEND_ABORTED_PRE_DISPATCH"],
+    attempt: ["CLAIMED", "SEND_UNCERTAIN", "SEND_ABORTED_PRE_DISPATCH"],
+    receipt: ["SENT", "LATE_DELIVERY_EVIDENCE_RECORDED", "UNCERTAIN_RESOLVED_SENT", "UNCERTAIN_RESOLVED_CANCELLED", "UNCERTAIN_CLOSED_IN_SHADOW"],
+    reconciliation: [
+      "REBOUND_UPDATE", "REBOUND_MERGE", "REBOUND_RESCHEDULED", "SPLIT_REBIND_REVIEW",
+      "REBIND_RESOLVED", "REBIND_RESOLVED_FUTURE_VALID", "REBIND_RESOLVED_NEEDS_RECHECK", "REBIND_RESOLVED_RESCHEDULED",
+      "CANDIDATE_RECONCILED", "CANDIDATE_CONFIRMED_END", "CANDIDATE_HELD_RECHECK", "CANDIDATE_STALE_EXPIRED",
+      "CANDIDATE_ORPHAN_QUARANTINE", "FACT_VALIDITY_EXPIRED", "FACT_ARCHIVED", "FACT_FORGOTTEN", "FACT_CONTENT_DRIFT",
+      "FACT_FUTURE_VALID", "FACT_BECAME_VALID", "FACT_MISSING_OR_REVOKED", "BINDING_FIELD_INVALID",
+      "DEPENDENCY_FACT_CHANGED", "DEPENDENCY_FACT_INVALIDATED", "DEPENDENCY_TERMINATED", "DEPENDENCY_CYCLE_DETECTED",
+      "ASTAKOS_RESTORE_DETECTED", "RESTORE_DIVERGENCE_RESOLVED", "RESTORE_DIVERGENCE_RESOLVED_FUTURE_VALID",
+      "RESTORE_DIVERGENCE_RESOLVED_NEEDS_RECHECK", "RESTORE_DIVERGENCE_CANCELLED",
+    ],
+    outcome: ["COMPLETED", "CANCELLED", "TEST_CLEANUP_CANCELLED", "DEADLINE_EXPIRED", "CANDIDATE_CONFIRMED_END", "OWNER_SCHEDULE_CHANGED", "REBOUND_RESCHEDULED"],
+  };
 
   const state = {
     token: "",
@@ -47,6 +122,23 @@
       action: "all",
       source: "all",
     },
+    selectedBridgeId: null,
+    selectedBridgeStage: null,
+    bridgeFilters: {
+      search: "",
+      status: "all",
+      trigger: "all",
+      delivery: "all",
+      source: "all",
+    },
+    btFilters: {
+      search: "",
+      category: "all",
+      type: "all",
+      caseId: "all",
+      severity: "all",
+      sort: "desc",
+    },
   };
 
   const dom = {};
@@ -60,9 +152,9 @@
       .replace(/ς/g, "σ");
   }
 
-  function clearNode(el) {
-    while (el.firstChild) {
-      el.removeChild(el.firstChild);
+  function clearNode(node) {
+    while (node.firstChild) {
+      node.removeChild(node.firstChild);
     }
   }
 
@@ -100,13 +192,32 @@
     if (Number.isNaN(d.getTime())) {
       return String(iso);
     }
-    return d.toLocaleString("el-GR", {
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-      hour: "2-digit",
-      minute: "2-digit",
-    });
+    return ATHENS_FMT.format(d);
+  }
+
+  function formatDateSec(iso) {
+    if (!iso) {
+      return "—";
+    }
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) {
+      return String(iso);
+    }
+    return ATHENS_FMT_SEC.format(d);
+  }
+
+  function formatBytes(bytes) {
+    const n = Number(bytes);
+    if (!Number.isFinite(n) || n < 0) {
+      return "—";
+    }
+    if (n < 1024) {
+      return `${n} B`;
+    }
+    if (n < 1024 * 1024) {
+      return `${(n / 1024).toFixed(1)} KB`;
+    }
+    return `${(n / (1024 * 1024)).toFixed(2)} MB`;
   }
 
   function statusBadgeClass(status) {
@@ -114,10 +225,29 @@
     return "badge " + (allowed.has(status) ? "badge-" + status : "badge-archived");
   }
 
+  function bridgeStatusBadgeClass(status) {
+    const allowed = new Set([
+      "active", "proposed", "blocked", "needs_recheck", "needs_rebind_review",
+      "uncertain_sent", "completed", "cancelled", "expired",
+    ]);
+    return "badge " + (allowed.has(status) ? "badge-" + status : "badge-neutral");
+  }
+
+  function deliveryBadge(stateKey) {
+    const pair = DELIVERY_LABELS[stateKey] || [stateKey || "—", "badge-neutral"];
+    return el("span", "badge " + pair[1], pair[0]);
+  }
+
+  function sourceBadge(stateKey) {
+    const pair = SOURCE_STATE_LABELS[stateKey] || [stateKey || "—", "badge-neutral"];
+    return el("span", "badge " + pair[1], pair[0]);
+  }
+
   function buildSyntheticDemoSnapshot() {
-    const nowIso = "2026-12-18T15:00:00+02:00";
+    const nowIso = "2026-12-18T19:30:00+02:00";
     return {
       schema: 3,
+      display_timezone: DISPLAY_TZ,
       scope: "Συνθετική επίδειξη • φανταστικά δεδομένα",
       as_of: nowIso,
       statuses: { active: 6, expired: 1, superseded: 1, archived: 1, forgotten: 1 },
@@ -350,56 +480,24 @@
       ],
       relations: [
         {
-          id: "demo-r1",
-          subject_entity_id: "ent-vortex",
-          subject_name: "Vortex",
-          predicate: "hosted_on",
-          object_entity_id: "ent-atlas",
-          object_name: "Atlas",
-          polarity: "positive",
-          confidence: 0.96,
-          source_fact_id: "demo-f1",
-          valid_from: "2026-12-15T11:30:00+02:00",
-          valid_until: null,
+          id: "demo-r1", subject_entity_id: "ent-vortex", subject_name: "Vortex", predicate: "hosted_on",
+          object_entity_id: "ent-atlas", object_name: "Atlas", polarity: "positive", confidence: 0.96,
+          source_fact_id: "demo-f1", valid_from: "2026-12-15T11:30:00+02:00", valid_until: null,
         },
         {
-          id: "demo-r2",
-          subject_entity_id: "ent-atlas",
-          subject_name: "Atlas",
-          predicate: "uses",
-          object_entity_id: "ent-cedar",
-          object_name: "Cedar",
-          polarity: "positive",
-          confidence: 0.93,
-          source_fact_id: "demo-f2",
-          valid_from: "2026-12-14T16:10:00+02:00",
-          valid_until: null,
+          id: "demo-r2", subject_entity_id: "ent-atlas", subject_name: "Atlas", predicate: "uses",
+          object_entity_id: "ent-cedar", object_name: "Cedar", polarity: "positive", confidence: 0.93,
+          source_fact_id: "demo-f2", valid_from: "2026-12-14T16:10:00+02:00", valid_until: null,
         },
         {
-          id: "demo-r3",
-          subject_entity_id: "ent-juniper",
-          subject_name: "Juniper",
-          predicate: "runs_on",
-          object_entity_id: "ent-elm",
-          object_name: "Elm",
-          polarity: "negated",
-          confidence: 0.91,
-          source_fact_id: "demo-f4",
-          valid_from: "2026-12-10T08:00:00+02:00",
-          valid_until: null,
+          id: "demo-r3", subject_entity_id: "ent-juniper", subject_name: "Juniper", predicate: "runs_on",
+          object_entity_id: "ent-elm", object_name: "Elm", polarity: "negated", confidence: 0.91,
+          source_fact_id: "demo-f4", valid_from: "2026-12-10T08:00:00+02:00", valid_until: null,
         },
         {
-          id: "demo-r4",
-          subject_entity_id: "ent-nimbus",
-          subject_name: "Nimbus",
-          predicate: "depends_on",
-          object_entity_id: "ent-vega",
-          object_name: "Vega",
-          polarity: "positive",
-          confidence: 0.89,
-          source_fact_id: "demo-f5",
-          valid_from: "2026-12-11T10:00:00+02:00",
-          valid_until: null,
+          id: "demo-r4", subject_entity_id: "ent-nimbus", subject_name: "Nimbus", predicate: "depends_on",
+          object_entity_id: "ent-vega", object_name: "Vega", polarity: "positive", confidence: 0.89,
+          source_fact_id: "demo-f5", valid_from: "2026-12-11T10:00:00+02:00", valid_until: null,
         },
       ],
       events: [
@@ -416,25 +514,472 @@
         { outcome: "timeout", count: 1, avg_ms: 4500.0, ops: 0 },
       ],
       relationship_outcomes: {
-        proposed: 8,
-        validated: 5,
-        evidence_validated: 5,
-        persisted: 4,
-        unchanged: 1,
-        rejected_evidence: 2,
-        rejected_conflict: 1,
-        superseded: 1,
-        recalled_1_hop: 3,
-        recalled_2_hop: 1,
+        proposed: 8, validated: 5, evidence_validated: 5, persisted: 4, unchanged: 1,
+        rejected_evidence: 2, rejected_conflict: 1, superseded: 1, recalled_1_hop: 3, recalled_2_hop: 1,
       },
-      relationship_statuses: {
-        active: 4,
-        superseded: 1,
-        forgotten: 1,
-      },
+      relationship_statuses: { active: 4, superseded: 1, forgotten: 1 },
       truncated: false,
       relationships_truncated: false,
       duration_ms: 0.4,
+      bridge: {
+        status: "ok",
+        schema: 6,
+        display_timezone: DISPLAY_TZ,
+        scope: "Συνθετική επίδειξη • φανταστικά δεδομένα",
+        as_of: nowIso,
+        independent_snapshot: true,
+        db_health: { quick_check: "ok", size_bytes: 262144, wal_present: true, file_mtime: nowIso },
+        operational_mode: {
+          available: true,
+          mode: "live",
+          continuous: true,
+          pilot_remaining_dms: null,
+          pilot_exhausted: false,
+          policy_hash_matched: true,
+          plugin_enabled: true,
+          channel: "telegram",
+          language: "el",
+          cron_enabled: true,
+          live_delivery_enabled: true,
+          continuous_delivery_enabled: true,
+          show_notification_details: true,
+          show_notification_questions: true,
+          automatic_status: "enabled",
+          automatic_level: 3,
+          automatic_ceiling: 3,
+          automatic_include_unscoped: true,
+          quiet_hours: { start: 0, end: 8, timezone: DISPLAY_TZ },
+          cooldown_minutes: 0,
+          warnings: [],
+        },
+        cron: {
+          available: true,
+          job_id: "demo-cron",
+          name: "Astakos Follow-up Bridge (demo)",
+          schedule_display: "*/5 * * * *",
+          enabled: true,
+          state: "scheduled",
+          paused: false,
+          paused_reason: null,
+          timezone: DISPLAY_TZ,
+          last_run_at: "2026-12-18T19:25:12+02:00",
+          next_run_at: "2026-12-18T19:35:00+02:00",
+          last_status: "ok",
+          failure_streak: 0,
+          last_run_silent: true,
+          has_error: false,
+          last_execution: {
+            status: "completed",
+            started_at: "2026-12-18T19:25:12+02:00",
+            finished_at: "2026-12-18T19:25:14+02:00",
+            scheduled_instant: "2026-12-18T19:25:00+02:00",
+            delivery_outcome: "suppressed",
+            has_error: false,
+          },
+        },
+        statuses: { active: 2, uncertain_sent: 1, needs_rebind_review: 1, completed: 1, cancelled: 1 },
+        followups: [
+          {
+            id: "demo-fu-1",
+            visibility: "user_private",
+            origin_channel: "desktop",
+            delivery_channel: "telegram",
+            status: "active",
+            is_open: true,
+            close_reason: "",
+            closed_from_channel: "",
+            title: "Έλεγχος μετεγκατάστασης Vortex στον Atlas",
+            title_redacted: false,
+            trigger_kind: "scheduled_recheck",
+            timezone: DISPLAY_TZ,
+            next_eval_at: "2026-12-18T21:00:00+02:00",
+            deadline: "2026-12-20T20:00:00+02:00",
+            is_due: false,
+            sends_count: 1,
+            max_sends: 2,
+            backoff_step: 0,
+            last_sent_at: "2026-12-18T12:00:15+02:00",
+            last_sent_msg_id: "tg-msg-9001",
+            last_sent_fact_id: "demo-f1",
+            last_sent_revision: 2,
+            last_sent_summary: "Ενημέρωση για επιβεβαίωση μετεγκατάστασης.",
+            latest_delivery_state: "confirmed",
+            attempt_count: 1,
+            receipt_evidence_count: 0,
+            has_active_lease: false,
+            lease_until: null,
+            lease_generation: 2,
+            has_restore_hold: false,
+            state_version: 5,
+            source_authorized: true,
+            source_fact_accessible: true,
+            source_state: "bound_current",
+            bound_fact_id: "demo-f1",
+            bound_revision: 2,
+            bound_slot_key: "vortex.host",
+            bound_entity: "Vortex",
+            bound_attribute: "host",
+            bound_valid_from: "2026-12-01T10:00:00+02:00",
+            bound_valid_until: null,
+            source_fact_effective_status: "active",
+            source_fact_current_revision: 2,
+            source_superseded_by: null,
+            root_fact_id: "demo-f1-old",
+            dependency_followup_id: null,
+            dependency_fact_id: null,
+            condition: { category: "commitment", bridge_m4_review: true, bridge_m4_enrollment: "auto", event_policy_expiry: null, binding_field_path: null, has_dependency_rule: false },
+            fact_links: [
+              { role: "primary", fact_id: "demo-f1", accessible: true, ref_state: "authorized", linked_revision: 2, current_revision: 2, fact_effective_status: "active", linked_at: "2026-12-15T11:32:00+02:00" },
+              { role: "previous_version", fact_id: "demo-f1-old", accessible: true, ref_state: "authorized", linked_revision: 1, current_revision: 1, fact_effective_status: "superseded", linked_at: "2026-12-01T10:05:00+02:00" },
+            ],
+            candidate: { id: "cand-demo-1", decision: "enrolled", reason: "policy_recheck", category: "commitment", semantic: "followup_v1", classifier: "v2", schedule_policy: "default_24h", trigger_kind: "scheduled_recheck", next_eval_at: "2026-12-18T12:00:00+02:00", deadline: "2026-12-20T20:00:00+02:00", created_at: "2026-12-15T11:31:00+02:00", updated_at: "2026-12-15T11:32:00+02:00" },
+            created_at: "2026-12-15T11:32:00+02:00",
+            updated_at: "2026-12-18T12:00:15+02:00",
+          },
+          {
+            id: "demo-fu-2",
+            visibility: "user_private",
+            origin_channel: "telegram",
+            delivery_channel: "telegram",
+            status: "uncertain_sent",
+            is_open: true,
+            close_reason: "",
+            closed_from_channel: "",
+            title: "Επιβεβαίωση tunnel routing gateway Cedar",
+            title_redacted: false,
+            trigger_kind: "waiting_external",
+            timezone: DISPLAY_TZ,
+            next_eval_at: "2026-12-18T18:00:00+02:00",
+            deadline: "2026-12-21T20:00:00+02:00",
+            is_due: true,
+            sends_count: 1,
+            max_sends: 2,
+            backoff_step: 1,
+            last_sent_at: null,
+            last_sent_msg_id: null,
+            last_sent_fact_id: null,
+            last_sent_revision: null,
+            last_sent_summary: "",
+            latest_delivery_state: "uncertain_unconfirmed",
+            attempt_count: 1,
+            receipt_evidence_count: 1,
+            has_active_lease: false,
+            lease_until: null,
+            lease_generation: 3,
+            has_restore_hold: false,
+            state_version: 4,
+            source_authorized: true,
+            source_fact_accessible: true,
+            source_state: "bound_current",
+            bound_fact_id: "demo-f2",
+            bound_revision: 1,
+            bound_slot_key: "atlas.gateway",
+            bound_entity: "Atlas",
+            bound_attribute: "gateway",
+            bound_valid_from: "2026-12-02T09:00:00+02:00",
+            bound_valid_until: null,
+            source_fact_effective_status: "active",
+            source_fact_current_revision: 1,
+            source_superseded_by: null,
+            root_fact_id: "demo-f2",
+            dependency_followup_id: null,
+            dependency_fact_id: null,
+            condition: { category: "reply", bridge_m4_review: true, bridge_m4_enrollment: "auto", event_policy_expiry: null, binding_field_path: null, has_dependency_rule: false },
+            fact_links: [{ role: "primary", fact_id: "demo-f2", accessible: true, ref_state: "authorized", linked_revision: 1, current_revision: 1, fact_effective_status: "active", linked_at: "2026-12-14T16:15:00+02:00" }],
+            candidate: { id: "cand-demo-2", decision: "enrolled", reason: "policy_recheck", category: "reply", semantic: "followup_v1", classifier: "v2", schedule_policy: "default_48h", trigger_kind: "waiting_external", next_eval_at: "2026-12-18T18:00:00+02:00", deadline: "2026-12-21T20:00:00+02:00", created_at: "2026-12-14T16:12:00+02:00", updated_at: "2026-12-14T16:15:00+02:00" },
+            created_at: "2026-12-14T16:15:00+02:00",
+            updated_at: "2026-12-18T18:01:05+02:00",
+          },
+          {
+            id: "demo-fu-3",
+            visibility: "user_private",
+            origin_channel: "desktop",
+            delivery_channel: "telegram",
+            status: "needs_rebind_review",
+            is_open: true,
+            close_reason: "",
+            closed_from_channel: "",
+            title: "Αναθεώρηση μετά από split εξάρτησης Nimbus",
+            title_redacted: false,
+            trigger_kind: "dependency_gate",
+            timezone: DISPLAY_TZ,
+            next_eval_at: "2026-12-19T10:00:00+02:00",
+            deadline: null,
+            is_due: false,
+            sends_count: 0,
+            max_sends: 2,
+            backoff_step: 0,
+            last_sent_at: null,
+            last_sent_msg_id: null,
+            last_sent_fact_id: null,
+            last_sent_revision: null,
+            last_sent_summary: "",
+            latest_delivery_state: "scheduled",
+            attempt_count: 0,
+            receipt_evidence_count: 0,
+            has_active_lease: false,
+            lease_until: null,
+            lease_generation: 1,
+            has_restore_hold: false,
+            state_version: 3,
+            source_authorized: true,
+            source_fact_accessible: true,
+            source_state: "revision_changed",
+            bound_fact_id: "demo-f5",
+            bound_revision: 1,
+            bound_slot_key: "nimbus.sync",
+            bound_entity: "Nimbus",
+            bound_attribute: "protocol",
+            bound_valid_from: "2026-12-11T10:00:00+02:00",
+            bound_valid_until: null,
+            source_fact_effective_status: "active",
+            source_fact_current_revision: 1,
+            source_superseded_by: null,
+            root_fact_id: "demo-f5",
+            dependency_followup_id: "demo-fu-1",
+            dependency_fact_id: "demo-f1",
+            condition: { category: "dependency", bridge_m4_review: true, bridge_m4_enrollment: "auto", event_policy_expiry: null, binding_field_path: "sync.target", has_dependency_rule: true },
+            fact_links: [
+              { role: "primary", fact_id: "demo-f5", accessible: true, ref_state: "authorized", linked_revision: 1, current_revision: 1, fact_effective_status: "active", linked_at: "2026-12-11T10:05:00+02:00" },
+              { role: "split_candidate", fact_id: "demo-f4", accessible: true, ref_state: "authorized", linked_revision: 1, current_revision: 1, fact_effective_status: "active", linked_at: "2026-12-17T14:00:00+02:00" },
+              { role: "merged_source", fact_id: null, accessible: false, ref_state: "missing_or_unauthorized", linked_revision: 1, current_revision: null, fact_effective_status: null, linked_at: "2026-12-17T14:00:00+02:00" },
+            ],
+            candidate: null,
+            created_at: "2026-12-11T10:05:00+02:00",
+            updated_at: "2026-12-17T14:00:00+02:00",
+          },
+          {
+            id: "demo-fu-4",
+            visibility: "user_private",
+            origin_channel: "desktop",
+            delivery_channel: "telegram",
+            status: "completed",
+            is_open: false,
+            close_reason: "confirmed_completion",
+            closed_from_channel: "telegram",
+            title: "Ολοκληρωμένος έλεγχος θύρας SSH Cedar",
+            title_redacted: false,
+            trigger_kind: "deadline_no_reply",
+            timezone: DISPLAY_TZ,
+            next_eval_at: "2026-12-16T09:00:00+02:00",
+            deadline: "2026-12-18T09:00:00+02:00",
+            is_due: false,
+            sends_count: 1,
+            max_sends: 2,
+            backoff_step: 0,
+            last_sent_at: "2026-12-16T09:05:00+02:00",
+            last_sent_msg_id: "tg-msg-8812",
+            last_sent_fact_id: "demo-f3",
+            last_sent_revision: 1,
+            last_sent_summary: "Επιβεβαιώθηκε το άνοιγμα θύρας 2222.",
+            latest_delivery_state: "confirmed",
+            attempt_count: 2,
+            receipt_evidence_count: 0,
+            has_active_lease: false,
+            lease_until: null,
+            lease_generation: 2,
+            has_restore_hold: false,
+            state_version: 5,
+            source_authorized: true,
+            source_fact_accessible: true,
+            source_state: "bound_current",
+            bound_fact_id: "demo-f3",
+            bound_revision: 1,
+            bound_slot_key: "cedar.ssh_port",
+            bound_entity: "Cedar",
+            bound_attribute: "ssh_port",
+            bound_valid_from: "2026-12-03T14:00:00+02:00",
+            bound_valid_until: null,
+            source_fact_effective_status: "active",
+            source_fact_current_revision: 1,
+            source_superseded_by: null,
+            root_fact_id: "demo-f3",
+            dependency_followup_id: null,
+            dependency_fact_id: null,
+            condition: { category: "task", bridge_m4_review: true, bridge_m4_enrollment: "auto", event_policy_expiry: null, binding_field_path: null, has_dependency_rule: false },
+            fact_links: [{ role: "primary", fact_id: "demo-f3", accessible: true, ref_state: "authorized", linked_revision: 1, current_revision: 1, fact_effective_status: "active", linked_at: "2026-12-12T12:10:00+02:00" }],
+            candidate: { id: "cand-demo-4", decision: "enrolled", reason: "explicit_schedule", category: "task", semantic: "followup_v1", classifier: "v2", schedule_policy: "explicit", trigger_kind: "deadline_no_reply", next_eval_at: "2026-12-16T09:00:00+02:00", deadline: "2026-12-18T09:00:00+02:00", created_at: "2026-12-12T12:05:00+02:00", updated_at: "2026-12-12T12:10:00+02:00" },
+            created_at: "2026-12-12T12:10:00+02:00",
+            updated_at: "2026-12-16T10:20:00+02:00",
+          },
+          {
+            id: "demo-fu-5",
+            visibility: "user_private",
+            origin_channel: "desktop",
+            delivery_channel: "telegram",
+            status: "active",
+            is_open: true,
+            close_reason: "",
+            closed_from_channel: "",
+            title: null,
+            title_redacted: true,
+            trigger_kind: "scheduled_recheck",
+            timezone: DISPLAY_TZ,
+            next_eval_at: "2026-12-19T14:00:00+02:00",
+            deadline: null,
+            is_due: false,
+            sends_count: 0,
+            max_sends: 2,
+            backoff_step: 0,
+            last_sent_at: null,
+            last_sent_msg_id: null,
+            last_sent_fact_id: null,
+            last_sent_revision: null,
+            last_sent_summary: "",
+            latest_delivery_state: "scheduled",
+            attempt_count: 0,
+            receipt_evidence_count: 0,
+            has_active_lease: false,
+            lease_until: null,
+            lease_generation: 0,
+            has_restore_hold: false,
+            state_version: 1,
+            source_authorized: false,
+            source_fact_accessible: false,
+            source_state: "missing_or_unauthorized",
+            bound_fact_id: null,
+            bound_revision: 1,
+            bound_slot_key: "",
+            bound_entity: "",
+            bound_attribute: "",
+            bound_valid_from: null,
+            bound_valid_until: null,
+            source_fact_effective_status: null,
+            source_fact_current_revision: null,
+            source_superseded_by: null,
+            root_fact_id: null,
+            dependency_followup_id: null,
+            dependency_fact_id: null,
+            condition: { category: "recheck", bridge_m4_review: true, bridge_m4_enrollment: "auto", event_policy_expiry: null, binding_field_path: null, has_dependency_rule: false },
+            fact_links: [{ role: "primary", fact_id: null, accessible: false, ref_state: "missing_or_unauthorized", linked_revision: 1, current_revision: null, fact_effective_status: null, linked_at: "2026-12-15T09:00:00+02:00" }],
+            candidate: null,
+            created_at: "2026-12-15T09:00:00+02:00",
+            updated_at: "2026-12-15T09:00:00+02:00",
+          },
+          {
+            id: "demo-fu-6",
+            visibility: "global",
+            origin_channel: "desktop",
+            delivery_channel: "telegram",
+            status: "cancelled",
+            is_open: false,
+            close_reason: "fact_validity_expired",
+            closed_from_channel: "",
+            title: "Συντήρηση κόμβου Beacon (έληξε)",
+            title_redacted: false,
+            trigger_kind: "scheduled_recheck",
+            timezone: DISPLAY_TZ,
+            next_eval_at: "2026-12-13T10:00:00+02:00",
+            deadline: "2026-12-13T20:00:00+02:00",
+            is_due: false,
+            sends_count: 0,
+            max_sends: 1,
+            backoff_step: 0,
+            last_sent_at: null,
+            last_sent_msg_id: null,
+            last_sent_fact_id: null,
+            last_sent_revision: null,
+            last_sent_summary: "",
+            latest_delivery_state: "none",
+            attempt_count: 0,
+            receipt_evidence_count: 0,
+            has_active_lease: false,
+            lease_until: null,
+            lease_generation: 0,
+            has_restore_hold: false,
+            state_version: 2,
+            source_authorized: true,
+            source_fact_accessible: true,
+            source_state: "expired",
+            bound_fact_id: "demo-f7",
+            bound_revision: 1,
+            bound_slot_key: "",
+            bound_entity: "Beacon",
+            bound_attribute: "maintenance",
+            bound_valid_from: "2026-12-11T09:00:00+02:00",
+            bound_valid_until: "2026-12-12T23:59:59+02:00",
+            source_fact_effective_status: "expired",
+            source_fact_current_revision: 1,
+            source_superseded_by: null,
+            root_fact_id: "demo-f7",
+            dependency_followup_id: null,
+            dependency_fact_id: null,
+            condition: { category: "repair", bridge_m4_review: false, bridge_m4_enrollment: null, event_policy_expiry: null, binding_field_path: null, has_dependency_rule: false },
+            fact_links: [{ role: "primary", fact_id: "demo-f7", accessible: true, ref_state: "authorized", linked_revision: 1, current_revision: 1, fact_effective_status: "expired", linked_at: "2026-12-11T09:05:00+02:00" }],
+            candidate: null,
+            created_at: "2026-12-11T09:05:00+02:00",
+            updated_at: "2026-12-13T00:05:00+02:00",
+          },
+        ],
+        upcoming_actions: [
+          { followup_id: "demo-fu-2", title: "Επιβεβαίωση tunnel routing gateway Cedar", title_redacted: false, status: "uncertain_sent", trigger_kind: "waiting_external", delivery_channel: "telegram", next_eval_at: "2026-12-18T18:00:00+02:00", deadline: "2026-12-21T20:00:00+02:00", is_due: true, sends_count: 1, max_sends: 2, latest_delivery_state: "uncertain_unconfirmed", source_authorized: true },
+          { followup_id: "demo-fu-1", title: "Έλεγχος μετεγκατάστασης Vortex στον Atlas", title_redacted: false, status: "active", trigger_kind: "scheduled_recheck", delivery_channel: "telegram", next_eval_at: "2026-12-18T21:00:00+02:00", deadline: "2026-12-20T20:00:00+02:00", is_due: false, sends_count: 1, max_sends: 2, latest_delivery_state: "confirmed", source_authorized: true },
+          { followup_id: "demo-fu-3", title: "Αναθεώρηση μετά από split εξάρτησης Nimbus", title_redacted: false, status: "needs_rebind_review", trigger_kind: "dependency_gate", delivery_channel: "telegram", next_eval_at: "2026-12-19T10:00:00+02:00", deadline: null, is_due: false, sends_count: 0, max_sends: 2, latest_delivery_state: "scheduled", source_authorized: true },
+          { followup_id: "demo-fu-5", title: null, title_redacted: true, status: "active", trigger_kind: "scheduled_recheck", delivery_channel: "telegram", next_eval_at: "2026-12-19T14:00:00+02:00", deadline: null, is_due: false, sends_count: 0, max_sends: 2, latest_delivery_state: "scheduled", source_authorized: false },
+        ],
+        attempts: [
+          { attempt_id: "att-demo-2", followup_id: "demo-fu-2", bound_fact_id: "demo-f2", bound_revision: 1, target_channel: "telegram", status: "uncertain", delivery_state: "uncertain_unconfirmed", message_id: null, error_code: "timeout", created_at: "2026-12-18T18:00:30+02:00", finished_at: "2026-12-18T18:01:05+02:00", lease_generation: 3 },
+          { attempt_id: "att-demo-1", followup_id: "demo-fu-1", bound_fact_id: "demo-f1", bound_revision: 2, target_channel: "telegram", status: "sent", delivery_state: "confirmed", message_id: "tg-msg-9001", error_code: null, created_at: "2026-12-18T12:00:05+02:00", finished_at: "2026-12-18T12:00:15+02:00", lease_generation: 2 },
+          { attempt_id: "att-demo-4b", followup_id: "demo-fu-4", bound_fact_id: "demo-f3", bound_revision: 1, target_channel: "telegram", status: "sent", delivery_state: "confirmed", message_id: "tg-msg-8812", error_code: null, created_at: "2026-12-16T09:04:50+02:00", finished_at: "2026-12-16T09:05:00+02:00", lease_generation: 2 },
+          { attempt_id: "att-demo-4a", followup_id: "demo-fu-4", bound_fact_id: "demo-f3", bound_revision: 1, target_channel: "telegram", status: "failed", delivery_state: "failed", message_id: null, error_code: "transport_unavailable", created_at: "2026-12-16T09:00:05+02:00", finished_at: "2026-12-16T09:00:12+02:00", lease_generation: 1 },
+        ],
+        receipt_evidence: [
+          { id: 1, attempt_id: "att-demo-2", followup_id: "demo-fu-2", target_channel: "telegram", evidence_kind: "late_timeout_report", message_id: null, error_code: "transport_timeout", raw_outcome: "timeout awaiting transport confirmation", observed_at: "2026-12-18T18:01:20+02:00", recorded_at: "2026-12-18T18:01:22+02:00" },
+        ],
+        events: [
+          { id: 509, followup_id: "demo-fu-2", ts: "2026-12-18T18:01:22+02:00", event_type: "LATE_DELIVERY_EVIDENCE_RECORDED", category: "delivery", severity: "warning", actor: "worker", source_channel: "telegram", old_status: "uncertain_sent", new_status: "uncertain_sent", detail: { attempt_id: "att-demo-2", error_code: "transport_timeout" }, detail_redacted: false },
+          { id: 508, followup_id: "demo-fu-2", ts: "2026-12-18T18:01:05+02:00", event_type: "SEND_UNCERTAIN", category: "delivery", severity: "warning", actor: "worker", source_channel: "telegram", old_status: "active", new_status: "uncertain_sent", detail: { attempt_id: "att-demo-2", error_code: "timeout" }, detail_redacted: false },
+          { id: 507, followup_id: "demo-fu-1", ts: "2026-12-18T12:00:15+02:00", event_type: "SENT", category: "delivery", severity: "info", actor: "worker", source_channel: "telegram", old_status: "active", new_status: "active", detail: { attempt_id: "att-demo-1", message_id: "tg-msg-9001" }, detail_redacted: false },
+          { id: 506, followup_id: "demo-fu-1", ts: "2026-12-18T12:00:05+02:00", event_type: "CLAIMED", category: "delivery", severity: "info", actor: "worker", source_channel: "telegram", old_status: "active", new_status: "active", detail: { attempt_id: "att-demo-1", lease_generation: 2 }, detail_redacted: false },
+          { id: 505, followup_id: "demo-fu-3", ts: "2026-12-17T14:00:00+02:00", event_type: "SPLIT_REBIND_REVIEW", category: "reconciliation", severity: "warning", actor: "reconciler", source_channel: "", old_status: "active", new_status: "needs_rebind_review", detail: { reason: "split_ambiguous_surviving_child", old_fact_id: "demo-f5", new_fact_id: null }, detail_redacted: true },
+          { id: 504, followup_id: "demo-fu-4", ts: "2026-12-16T10:20:00+02:00", event_type: "CANDIDATE_CONFIRMED_END", category: "completion", severity: "info", actor: "reconciler", source_channel: "telegram", old_status: "active", new_status: "completed", detail: { reason: "confirmed_completion" }, detail_redacted: false },
+          { id: 503, followup_id: "demo-fu-1", ts: "2026-12-15T11:32:00+02:00", event_type: "REBOUND_UPDATE", category: "reconciliation", severity: "info", actor: "reconciler", source_channel: "", old_status: "active", new_status: "active", detail: { old_fact_id: "demo-f1-old", new_fact_id: "demo-f1", old_revision: 1, new_revision: 2 }, detail_redacted: false },
+          { id: 502, followup_id: "demo-fu-1", ts: "2026-12-15T11:32:00+02:00", event_type: "REVIEW_ENROLLED", category: "scheduling", severity: "info", actor: "candidate_processor", source_channel: "", old_status: "active", new_status: "active", detail: { next_eval_at_utc: "2026-12-18T21:00:00+02:00" }, detail_redacted: false },
+          { id: 501, followup_id: "demo-fu-1", ts: "2026-12-15T11:31:50+02:00", event_type: "CREATED", category: "state", severity: "info", actor: "candidate_processor", source_channel: "desktop", old_status: null, new_status: "active", detail: { trigger_kind: "scheduled_recheck", bound_fact_id: "demo-f1", bound_revision: 2 }, detail_redacted: false },
+          { id: 500, followup_id: "demo-fu-6", ts: "2026-12-13T00:05:00+02:00", event_type: "FACT_VALIDITY_EXPIRED", category: "reconciliation", severity: "warning", actor: "reconciler", source_channel: "", old_status: "active", new_status: "cancelled", detail: { valid_until: "2026-12-12T23:59:59+02:00" }, detail_redacted: false },
+        ],
+        reservation: { status: "quarantined", delivery_channel: "telegram", followup_ids: ["demo-fu-2"], hidden_followup_count: 0, reserved_at: "2026-12-18T18:00:30+02:00", lease_until: "2026-12-18T18:03:30+02:00", updated_at: "2026-12-18T18:01:05+02:00" },
+        delivery_counters: { confirmed: 2, attempted_unconfirmed: 0, uncertain_unconfirmed: 1, refused: 0, failed: 1, late_confirmed_receipt: 0, late_error_report: 0, late_timeout_report: 1, scheduled_open: 4 },
+        reconciliation_outcomes: { REBOUND_UPDATE: 1, SPLIT_REBIND_REVIEW: 1, CANDIDATE_CONFIRMED_END: 1, FACT_VALIDITY_EXPIRED: 1 },
+        hold_reasons: { blocked: 0, needs_recheck: 0, needs_rebind_review: 1, uncertain_sent: 1, restore_divergence: 0, reservation_quarantined: 1, source_redacted: 1, events: { SPLIT_REBIND_REVIEW: 1, SEND_UNCERTAIN: 1 } },
+        candidate_diagnostics: {
+          available: true,
+          detected: 18,
+          decisions: { rejected: 11, enrolled: 3, suppressed: 3, proposed: 1 },
+          rejections: { unsupported_structure: 7, unconfirmed: 3, not_owner_responsibility: 1 },
+          automatic_status: "enabled",
+          automatic_level: 3,
+          automatic_ceiling: 3,
+          processing_failures: 0,
+          last_page_size: 4,
+          cursor: 105,
+          sequence: 212,
+          sweep_pending: false,
+          restore_hold: false,
+        },
+        review_telemetry: {
+          available: true,
+          wakeups: 14,
+          review_claims: 5,
+          evaluations: 5,
+          measured_calls: 4,
+          total_tokens: 1840,
+          generation: 5,
+          batch_in_flight: false,
+          autonomous_held_item_ticks: 0,
+          autonomous_otherwise_eligible_item_ticks: 0,
+          item_outcomes: { send: 3, snooze: 1 },
+        },
+        cursors: [
+          { key: "schema_version", value: "6", updated_at: "2026-12-11T19:50:35+02:00" },
+          { key: "curator_cursor", value: "105", updated_at: "2026-12-18T19:25:14+02:00" },
+          { key: "astakos_mutation_seq", value: "212", updated_at: "2026-12-18T19:25:14+02:00" },
+        ],
+        truncated: false,
+        attempts_truncated: false,
+        events_truncated: false,
+        duration_ms: 0.7,
+      },
     };
   }
 
@@ -455,11 +1000,13 @@
 
   function cacheDom() {
     const ids = [
-      "mode-badge", "scope-pill", "schema-pill", "refresh-meta",
+      "mode-badge", "scope-pill", "schema-pill", "bridge-pill", "refresh-meta",
       "auto-refresh-toggle", "refresh-btn", "demo-btn",
       "demo-banner", "exit-demo-btn", "error-banner", "error-title", "error-message",
       "truncation-banner", "truncation-message",
-      "overview-kpis", "overview-meta-bar", "chart-statuses", "chart-types", "chart-domains",
+      "overview-kpis", "overview-meta-bar", "overview-bridge-body", "overview-bridge-snapshot-note",
+      "overview-open-bridge",
+      "chart-statuses", "chart-types", "chart-domains",
       "chart-status-denom", "chart-type-denom", "chart-domain-denom",
       "browser-search", "browser-status", "browser-type", "browser-entity", "browser-domain",
       "browser-origin", "browser-verification", "browser-sort", "browser-reset",
@@ -469,9 +1016,19 @@
       "graph-zoom-in", "graph-zoom-out", "graph-zoom-reset", "graph-summary",
       "graph-empty-banner", "graph-try-demo", "graph-svg", "graph-viewport",
       "graph-edges", "graph-nodes", "graph-inspector",
+      "bridge-unavailable-banner", "bridge-unavailable-reason", "bridge-try-demo",
+      "bridge-warnings-host", "bridge-content-shell", "bridge-status-strip",
+      "bridge-kpis", "bridge-upcoming-list",
+      "bridge-search", "bridge-status-filter", "bridge-trigger-filter",
+      "bridge-delivery-filter", "bridge-source-filter", "bridge-reset",
+      "bridge-count", "bridge-list", "bridge-detail",
+      "bt-search", "bt-category", "bt-type", "bt-case", "bt-severity", "bt-sort", "bt-reset",
+      "bt-count", "bt-list",
       "timeline-search", "timeline-action", "timeline-source", "timeline-reset",
       "timeline-count", "timeline-list",
       "diag-curator-host", "diag-rel-host", "diag-rel-status-host",
+      "diag-bridge-candidates", "diag-bridge-holds", "diag-bridge-reconcile",
+      "diag-bridge-delivery", "diag-bridge-health",
     ];
     for (const id of ids) {
       dom[id] = document.getElementById(id);
@@ -481,6 +1038,8 @@
       overview: document.getElementById("panel-overview"),
       browser: document.getElementById("panel-browser"),
       graph: document.getElementById("panel-graph"),
+      bridge: document.getElementById("panel-bridge"),
+      "bridge-timeline": document.getElementById("panel-bridge-timeline"),
       timeline: document.getElementById("panel-timeline"),
       diagnostics: document.getElementById("panel-diagnostics"),
     };
@@ -501,6 +1060,10 @@
     }
     if (tab === "graph") {
       renderGraph();
+    } else if (tab === "bridge") {
+      renderBridgeMonitor();
+    } else if (tab === "bridge-timeline") {
+      renderBridgeTimeline();
     }
   }
 
@@ -513,8 +1076,37 @@
     return map;
   }
 
+  function currentBridge() {
+    return (state.snapshot && state.snapshot.bridge) || null;
+  }
+
+  function bridgeReasonLabel(reason) {
+    const map = {
+      bridge_db_missing: "Η βάση bridge.db δεν βρέθηκε. Ο Memory Explorer παραμένει πλήρως λειτουργικός.",
+      unsupported_schema: "Μη υποστηριζόμενο σχήμα Bridge (αναμένεται schema v6).",
+      bridge_scope_unavailable: "Λείπει το εξουσιοδοτημένο τοπικό scope.",
+      bridge_read_error: "Αποτυχία ανάγνωσης της βάσης Bridge σε read-only λειτουργία.",
+    };
+    return map[reason] || String(reason || "Μη διαθέσιμο");
+  }
+
+  function modeDisplayLabel(br) {
+    if (!br || br.status !== "ok") {
+      return "Μη διαθέσιμο";
+    }
+    const op = br.operational_mode || {};
+    if (!op.available) {
+      return "Άγνωστη (config μη διαθέσιμο)";
+    }
+    if (op.mode === "live") {
+      return op.continuous ? "Live (continuous)" : `Live (pilot: ${op.pilot_remaining_dms ?? "?"})`;
+    }
+    return op.pilot_exhausted ? "Shadow (pilot exhausted)" : "Shadow";
+  }
+
   function updateBannersAndHeader() {
     const snap = state.snapshot;
+    const br = currentBridge();
     dom["demo-banner"].hidden = !state.demoMode;
     dom["demo-btn"].setAttribute("aria-pressed", state.demoMode ? "true" : "false");
     dom["demo-btn"].textContent = state.demoMode ? "Ζωντανά Δεδομένα" : "Συνθετική Επίδειξη";
@@ -540,15 +1132,24 @@
       dom["error-banner"].hidden = true;
     }
 
-    if (snap && (snap.truncated || snap.relationships_truncated)) {
-      const parts = [];
-      if (snap.truncated) {
-        parts.push("Η λίστα μνημών περικόπηκε στο ανώτατο όριο εγγραφών στιγμιότυπου.");
-      }
-      if (snap.relationships_truncated) {
-        parts.push("Η λίστα ακμών γράφου περικόπηκε στο ανώτατο όριο στιγμιότυπου.");
-      }
-      dom["truncation-message"].textContent = parts.join(" ");
+    const truncParts = [];
+    if (snap && snap.truncated) {
+      truncParts.push("Η λίστα μνημών περικόπηκε στο ανώτατο όριο εγγραφών στιγμιότυπου.");
+    }
+    if (snap && snap.relationships_truncated) {
+      truncParts.push("Η λίστα ακμών γράφου περικόπηκε στο ανώτατο όριο στιγμιότυπου.");
+    }
+    if (br && br.status === "ok" && br.truncated) {
+      truncParts.push("Η λίστα Bridge follow-ups περικόπηκε στο όριο στιγμιότυπου.");
+    }
+    if (br && br.status === "ok" && br.attempts_truncated) {
+      truncParts.push("Η λίστα αποπειρών αποστολής περικόπηκε στο όριο στιγμιότυπου.");
+    }
+    if (br && br.status === "ok" && br.events_truncated) {
+      truncParts.push("Η λίστα συμβάντων Bridge περικόπηκε στο όριο στιγμιότυπου.");
+    }
+    if (truncParts.length) {
+      dom["truncation-message"].textContent = truncParts.join(" ");
       dom["truncation-banner"].hidden = false;
     } else {
       dom["truncation-banner"].hidden = true;
@@ -556,13 +1157,18 @@
 
     if (snap) {
       dom["scope-pill"].textContent = snap.scope || "—";
-      dom["schema-pill"].textContent = "Σχήμα v" + (snap.schema ?? "?");
+      dom["schema-pill"].textContent = "Μνήμη v" + (snap.schema ?? "?");
+      dom["bridge-pill"].textContent = br && br.status === "ok"
+        ? `Bridge v${br.schema} • ${modeDisplayLabel(br)}`
+        : "Bridge μη διαθέσιμο";
       const refreshedStr = state.lastRefreshedAt ? formatDate(state.lastRefreshedAt.toISOString()) : formatDate(snap.as_of);
       const staleTag = (!state.demoMode && state.staleError) ? " • ανεπίκαιρο" : "";
+      const brDur = br && br.duration_ms !== undefined ? ` / Bridge ${br.duration_ms} ms` : "";
       dom["refresh-meta"].textContent =
-        "Τελευταία ανανέωση: " + refreshedStr + " (" + snap.duration_ms + " ms)" + staleTag;
+        "Τελευταία ανανέωση: " + refreshedStr + " (Μνήμη " + snap.duration_ms + " ms" + brDur + ")" + staleTag;
     } else {
       dom["scope-pill"].textContent = "Χωρίς ενεργή σύνδεση";
+      dom["bridge-pill"].textContent = "Bridge —";
       dom["refresh-meta"].textContent = state.authFailed ? "Μη εξουσιοδοτημένο" : "Χωρίς δεδομένα";
     }
   }
@@ -597,39 +1203,75 @@
       svg.appendChild(labelNode);
 
       svg.appendChild(svgEl("rect", {
-        x: labelW,
-        y: y + 4,
-        width: barMaxW,
-        height: 14,
-        rx: 4,
-        class: "chart-track",
+        x: labelW, y: y + 4, width: barMaxW, height: 14, rx: 4, class: "chart-track",
       }));
 
       if (width > 0) {
         svg.appendChild(svgEl("rect", {
-          x: labelW,
-          y: y + 4,
-          width,
-          height: 14,
-          rx: 4,
-          class: row.barClass || "bar-default",
+          x: labelW, y: y + 4, width, height: 14, rx: 4, class: row.barClass || "bar-default",
         }));
       }
 
       svg.appendChild(svgEl("text", {
-        x: labelW + barMaxW + 8,
-        y: y + 15,
-        class: "chart-val",
+        x: labelW + barMaxW + 8, y: y + 15, class: "chart-val",
       }, `${row.count} (${pct}%)`));
     });
 
     host.appendChild(svg);
   }
 
+  function renderOverviewBridgeSummary() {
+    const body = dom["overview-bridge-body"];
+    const note = dom["overview-bridge-snapshot-note"];
+    clearNode(body);
+    const br = currentBridge();
+    if (!br || br.status !== "ok") {
+      note.textContent = "Μη διαθέσιμο";
+      body.appendChild(el("div", "muted-note", bridgeReasonLabel(br ? br.reason : "bridge_db_missing")));
+      return;
+    }
+    note.textContent = `Ανεξάρτητο snapshot (${formatDateSec(br.as_of)}) · Schema v${br.schema}`;
+    const st = br.statuses || {};
+    const dc = br.delivery_counters || {};
+    const heldCount = (st.blocked || 0) + (st.needs_recheck || 0) + (st.needs_rebind_review || 0) + (st.uncertain_sent || 0);
+    const items = [
+      ["Λειτουργία", modeDisplayLabel(br), "kpi-accent"],
+      ["Ενεργά (active)", String(st.active || 0), "kpi-active"],
+      ["Σε αναμονή / Αβέβαια", String(heldCount), heldCount > 0 ? "kpi-expired" : "kpi-archived"],
+      ["Ολοκληρωμένα", String(st.completed || 0), "kpi-active"],
+      ["Επιβεβαιωμένες αποστολές", String(dc.confirmed ?? 0), "kpi-active"],
+      ["Αβέβαιες / Αποτυχημένες", String((dc.uncertain_unconfirmed ?? 0) + (dc.failed ?? 0) + (dc.refused ?? 0)), ((dc.uncertain_unconfirmed || 0) + (dc.failed || 0) + (dc.refused || 0)) > 0 ? "kpi-forgotten" : "kpi-archived"],
+    ];
+    const grid = el("div", "bridge-overview-grid");
+    for (const [label, val, cls] of items) {
+      const card = el("div", "kpi-card " + cls);
+      card.appendChild(el("span", "kpi-label", label));
+      card.appendChild(el("span", "kpi-value", val));
+      grid.appendChild(card);
+    }
+    body.appendChild(grid);
+
+    const meta = el("div", "bridge-overview-meta");
+    const cron = br.cron || {};
+    meta.appendChild(el("span", null, `Τελευταίο cron: ${cron.available ? `${formatDateSec(cron.last_run_at)} (${cron.last_status || "—"})` : "μη διαθέσιμο"}`));
+    const nextAction = (br.upcoming_actions || [])[0];
+    if (nextAction) {
+      const label = nextAction.title_redacted ? "[Πηγή μη εξουσιοδοτημένη]" : nextAction.title;
+      meta.appendChild(el("span", null, `Επόμενη αξιολόγηση: ${formatDate(nextAction.next_eval_at)} • ${label}`));
+    } else {
+      meta.appendChild(el("span", null, "Επόμενη αξιολόγηση: καμία ανοιχτή"));
+    }
+    if (br.reservation) {
+      meta.appendChild(el("span", null, `Κράτηση αποστολής: ${br.reservation.status}`));
+    }
+    body.appendChild(meta);
+  }
+
   function renderOverview() {
     const snap = state.snapshot;
     clearNode(dom["overview-kpis"]);
     clearNode(dom["overview-meta-bar"]);
+    renderOverviewBridgeSummary();
     if (!snap) {
       clearNode(dom["chart-statuses"]);
       clearNode(dom["chart-types"]);
@@ -648,15 +1290,11 @@
       { key: "forgotten", label: "Ξεχασμένες (πλήθος μόνο)", val: st.forgotten || 0, sub: "Το περιεχόμενο αποκρύπτεται", cls: "kpi-forgotten" },
       { key: "visible", label: "Ορατές Εγγραφές", val: snap.facts.length, sub: snap.truncated ? "Περικοπή στο όριο" : "Εκτός forgotten", cls: "kpi-accent" },
       { key: "relations", label: "Ρητές Σχέσεις Γράφου", val: snap.relations.length, sub: "Ενεργές τρέχουσες ακμές", cls: "kpi-accent" },
-      { key: "events", label: "Συμβάντα Ιστορικού", val: snap.events.length, sub: "Εξουσιοδοτημένο curator_log", cls: "kpi-accent" },
+      { key: "events", label: "Συμβάντα Μνήμης", val: snap.events.length, sub: "Εξουσιοδοτημένο curator_log", cls: "kpi-accent" },
     ];
     if ((st.future || 0) > 0) {
       kpiSpecs.splice(4, 0, {
-        key: "future",
-        label: "Μελλοντικές (future)",
-        val: st.future,
-        sub: "valid_from στο μέλλον",
-        cls: "kpi-accent",
+        key: "future", label: "Μελλοντικές (future)", val: st.future, sub: "valid_from στο μέλλον", cls: "kpi-accent",
       });
     }
 
@@ -669,9 +1307,9 @@
     }
 
     const metaItems = [
-      ["Σχήμα DB", "v" + snap.schema],
+      ["Σχήμα Μνήμης", "v" + snap.schema],
       ["Scope", snap.scope],
-      ["Στιγμιότυπο (as_of)", formatDate(snap.as_of)],
+      ["Στιγμιότυπο (Europe/Athens)", formatDateSec(snap.as_of)],
       ["Διάρκεια ερωτήματος", snap.duration_ms + " ms"],
       ["Σύνολο καταστάσεων", String(totalAllStatuses)],
     ];
@@ -712,13 +1350,14 @@
     renderSvgBarChart(dom["chart-domains"], domainRows, snap.facts.length, "Καμία ορατή εγγραφή.");
   }
 
-  function populateSelectOptions(selectEl, values, allLabel, currentValue) {
+  function populateSelectOptions(selectEl, values, allLabel, currentValue, labelMap) {
     clearNode(selectEl);
     const optAll = el("option", null, allLabel);
     optAll.value = "all";
     selectEl.appendChild(optAll);
     for (const v of values) {
-      const opt = el("option", null, v);
+      const label = labelMap && labelMap.has(v) ? labelMap.get(v) : v;
+      const opt = el("option", null, label);
       opt.value = v;
       selectEl.appendChild(opt);
     }
@@ -812,14 +1451,8 @@
     }
     state.selectedFactId = factId;
     state.browserFilters = {
-      search: "",
-      status: "all",
-      type: "all",
-      entity: "all",
-      domain: "all",
-      origin: "all",
-      verification: "all",
-      sort: "updated_desc",
+      search: "", status: "all", type: "all", entity: "all",
+      domain: "all", origin: "all", verification: "all", sort: "updated_desc",
     };
     dom["browser-search"].value = "";
     dom["browser-status"].value = "all";
@@ -830,6 +1463,29 @@
     state.browserPage = idx >= 0 ? Math.floor(idx / PAGE_SIZE) + 1 : 1;
     setActiveTab("browser");
     renderBrowser();
+  }
+
+  function jumpToBridgeCase(followupId) {
+    if (!followupId) {
+      return;
+    }
+    state.selectedBridgeId = followupId;
+    state.selectedBridgeStage = null;
+    state.bridgeFilters = { search: "", status: "all", trigger: "all", delivery: "all", source: "all" };
+    dom["bridge-search"].value = "";
+    dom["bridge-status-filter"].value = "all";
+    dom["bridge-delivery-filter"].value = "all";
+    dom["bridge-source-filter"].value = "all";
+    setActiveTab("bridge");
+  }
+
+  function jumpToBridgeTimelineForCase(followupId) {
+    state.btFilters = { search: "", category: "all", type: "all", caseId: followupId || "all", severity: "all", sort: "desc" };
+    dom["bt-search"].value = "";
+    dom["bt-category"].value = "all";
+    dom["bt-severity"].value = "all";
+    dom["bt-sort"].value = "desc";
+    setActiveTab("bridge-timeline");
   }
 
   function renderFactDetail(fact) {
@@ -916,6 +1572,30 @@
       }
       pane.appendChild(relBox);
     }
+
+    // Bidirectional link to authorized Bridge follow-ups referencing this fact.
+    const br = currentBridge();
+    if (br && br.status === "ok") {
+      const matchingFus = (br.followups || []).filter((fu) =>
+        fu.bound_fact_id === fact.id
+        || fu.root_fact_id === fact.id
+        || fu.dependency_fact_id === fact.id
+        || (fu.fact_links || []).some((lk) => lk.accessible && lk.fact_id === fact.id)
+      );
+      if (matchingFus.length) {
+        const brBox = el("div", "sub-list");
+        brBox.appendChild(el("h3", null, `Σχετικά Bridge Follow-ups (${matchingFus.length})`));
+        for (const fu of matchingFus) {
+          const role = fu.bound_fact_id === fact.id ? "bound" : "linked";
+          const title = fu.title_redacted ? "[Πηγή μη εξουσιοδοτημένη]" : (fu.title || fu.id);
+          const btn = el("button", "link-btn", `[${fu.status} • ${role}] ${title}`);
+          btn.type = "button";
+          btn.addEventListener("click", () => jumpToBridgeCase(fu.id));
+          brBox.appendChild(btn);
+        }
+        pane.appendChild(brBox);
+      }
+    }
   }
 
   function renderBrowser() {
@@ -969,7 +1649,6 @@
       }
       top.appendChild(el("span", "muted-note", fact.memory_type));
       btn.appendChild(top);
-
       btn.appendChild(el("div", "fact-row-content", fact.content));
 
       const meta = el("div", "fact-row-meta");
@@ -1029,12 +1708,8 @@
       const key = id || ("name:" + foldGreek(name));
       if (!nodeMap.has(key)) {
         nodeMap.set(key, {
-          id: key,
-          entityId: id || "",
-          name: name || key,
-          connected: Boolean(connected),
-          currentFacts: [],
-          edgeCount: 0,
+          id: key, entityId: id || "", name: name || key,
+          connected: Boolean(connected), currentFacts: [], edgeCount: 0,
         });
       }
       const n = nodeMap.get(key);
@@ -1101,10 +1776,7 @@
       const rad = Math.min(185, Math.max(95, connectedNodes.length * 24));
       connectedNodes.forEach((n, idx) => {
         const angle = (2 * Math.PI * idx) / connectedNodes.length - Math.PI / 2;
-        pos.set(n.id, {
-          x: cx + rad * Math.cos(angle),
-          y: cy + rad * Math.sin(angle),
-        });
+        pos.set(n.id, { x: cx + rad * Math.cos(angle), y: cy + rad * Math.sin(angle) });
       });
 
       const nodeIndex = new Map(connectedNodes.map((n, i) => [n.id, i]));
@@ -1120,8 +1792,8 @@
               continue;
             }
             const pj = pos.get(connectedNodes[j].id);
-            let dx = pi.x - pj.x;
-            let dy = pi.y - pj.y;
+            const dx = pi.x - pj.x;
+            const dy = pi.y - pj.y;
             let d2 = dx * dx + dy * dy;
             if (d2 < 16) {
               d2 = 16;
@@ -1174,10 +1846,7 @@
         const totalInRow = Math.min(cols, isolatedNodes.length - row * cols);
         const rowWidth = (totalInRow - 1) * colStep;
         const x0 = 480 - rowWidth / 2;
-        pos.set(n.id, {
-          x: x0 + col * colStep,
-          y: startY + row * rowStep,
-        });
+        pos.set(n.id, { x: x0 + col * colStep, y: startY + row * rowStep });
       });
     }
 
@@ -1207,18 +1876,16 @@
         titleRow.appendChild(el("span", "pill", edge.predicate));
         titleRow.appendChild(el("span", "pill", "conf " + edge.confidence));
         pane.appendChild(titleRow);
-
         pane.appendChild(el("div", "detail-content-box", `${edge.subject_name} —${edge.predicate}→ ${edge.object_name}`));
 
         const kv = el("div", "kv-grid");
-        const pairs = [
+        for (const [k, v] of [
           ["Υποκείμενο", edge.subject_name],
           ["Αντικείμενο", edge.object_name],
           ["Πολικότητα", edge.polarity],
           ["Ισχύς ακμής από", formatDate(edge.valid_from)],
           ["Ισχύς ακμής έως", edge.valid_until ? formatDate(edge.valid_until) : "Αόριστο"],
-        ];
-        for (const [k, v] of pairs) {
+        ]) {
           const item = el("div", "kv-item");
           item.appendChild(el("div", "kv-label", k));
           item.appendChild(el("div", "kv-val", v));
@@ -1251,7 +1918,6 @@
         titleRow.appendChild(el("span", node.connected ? "badge badge-future" : "badge badge-archived", node.connected ? "Συνδεδεμένη" : "Απομονωμένη"));
         titleRow.appendChild(el("span", "pill", node.currentFacts.length + " τρέχοντα γεγονότα"));
         pane.appendChild(titleRow);
-
         pane.appendChild(el("div", "detail-content-box", node.name));
 
         const rels = model.edges.filter((e) => {
@@ -1278,7 +1944,7 @@
         const factsBox = el("div", "sub-list");
         factsBox.appendChild(el("h3", null, "Εξουσιοδοτημένες Τρέχουσες Μνήμες"));
         if (!node.currentFacts.length) {
-          factsBox.appendChild(el("div", "muted-note", "Δεν υπάρχουν άμεσα τρέχουσες μνήμες με αυτή την οντότητα ως κύριο entity (εμφανίζεται ως στόχος ακμής)."));
+          factsBox.appendChild(el("div", "muted-note", "Δεν υπάρχουν άμεσα τρέχουσες μνήμες με αυτή την οντότητα ως κύριο entity."));
         } else {
           for (const f of node.currentFacts) {
             const btn = el("button", "link-btn", `[${f.memory_type} • rev ${f.revision}] ${f.content}`);
@@ -1304,17 +1970,11 @@
       renderGraphInspector(null);
       return;
     }
-
     const model = buildGraphModel();
     state.graphFilters.predicate = populateSelectOptions(
-      dom["graph-predicate"],
-      model.predicates,
-      "Όλες οι σχέσεις",
-      state.graphFilters.predicate
+      dom["graph-predicate"], model.predicates, "Όλες οι σχέσεις", state.graphFilters.predicate
     );
-
-    const hasZeroSnapshotEdges = snap.relations.length === 0;
-    dom["graph-empty-banner"].hidden = !hasZeroSnapshotEdges;
+    dom["graph-empty-banner"].hidden = snap.relations.length !== 0;
     dom["graph-try-demo"].hidden = state.demoMode;
     dom["graph-summary"].textContent = `${model.nodes.length} οντότητες • ${model.edges.length} ρητές ακμές`;
 
@@ -1341,7 +2001,6 @@
       if (!p1 || !p2) {
         continue;
       }
-
       const dx = p2.x - p1.x;
       const dy = p2.y - p1.y;
       const dist = Math.max(1, Math.hypot(dx, dy));
@@ -1352,35 +2011,26 @@
       const sy = p1.y + uy * rPad;
       const ex = p2.x - ux * (rPad + 3);
       const ey = p2.y - uy * (rPad + 3);
-
       const pairKey = [sk, ok].sort().join("<>");
       const total = pairCounts.get(pairKey) || 1;
       const idx = pairSeen.get(pairKey) || 0;
       pairSeen.set(pairKey, idx + 1);
       const curveOffset = total > 1 ? (idx - (total - 1) / 2) * 34 : 0;
-      const nx = -uy;
-      const ny = ux;
-      const cx = (sx + ex) / 2 + nx * curveOffset;
-      const cy = (sy + ey) / 2 + ny * curveOffset;
+      const cx = (sx + ex) / 2 + (-uy) * curveOffset;
+      const cy = (sy + ey) / 2 + ux * curveOffset;
       const dPath = curveOffset === 0 ? `M ${sx.toFixed(1)} ${sy.toFixed(1)} L ${ex.toFixed(1)} ${ey.toFixed(1)}` : `M ${sx.toFixed(1)} ${sy.toFixed(1)} Q ${cx.toFixed(1)} ${cy.toFixed(1)} ${ex.toFixed(1)} ${ey.toFixed(1)}`;
-
       const isSelected = state.graphSelectedEdgeId === e.id;
       const g = svgEl("g", {
         class: "graph-edge-group " + (e.polarity === "negated" ? "edge-negated" : "edge-positive") + (isSelected ? " edge-selected" : ""),
-        tabindex: "0",
-        role: "button",
+        tabindex: "0", role: "button",
         "aria-label": `${e.subject_name} ${e.predicate} ${e.object_name} (${e.polarity})`,
       });
-
       const markerRef = isSelected ? "url(#arrow-sel)" : (e.polarity === "negated" ? "url(#arrow-neg)" : "url(#arrow-pos)");
       g.appendChild(svgEl("path", { d: dPath, class: "graph-edge-hit" }));
       g.appendChild(svgEl("path", { d: dPath, class: "graph-edge-line", "marker-end": markerRef }));
-
       const lx = (sx + 2 * cx + ex) / 4;
       const ly = (sy + 2 * cy + ey) / 4 - 4;
-      const labelText = e.polarity === "negated" ? "NOT " + e.predicate : e.predicate;
-      g.appendChild(svgEl("text", { x: lx.toFixed(1), y: ly.toFixed(1), class: "graph-edge-label" }, labelText));
-
+      g.appendChild(svgEl("text", { x: lx.toFixed(1), y: ly.toFixed(1), class: "graph-edge-label" }, e.polarity === "negated" ? "NOT " + e.predicate : e.predicate));
       const selectEdge = (ev) => {
         ev.stopPropagation();
         state.graphSelectedEdgeId = e.id;
@@ -1406,8 +2056,7 @@
       const g = svgEl("g", {
         class: "graph-node " + (node.connected ? "node-connected" : "node-isolated") + (isSelected ? " node-selected" : ""),
         transform: `translate(${p.x.toFixed(1)}, ${p.y.toFixed(1)})`,
-        tabindex: "0",
-        role: "button",
+        tabindex: "0", role: "button",
         "aria-label": `Οντότητα ${node.name}, ${node.currentFacts.length} τρέχοντα γεγονότα`,
       });
       g.appendChild(svgEl("circle", { r: node.connected ? 21 : 17, class: "graph-node-circle" }));
@@ -1416,7 +2065,6 @@
       const labelEl = svgEl("text", { x: 0, y: node.connected ? 35 : 31, class: "graph-node-label" }, label);
       labelEl.appendChild(svgEl("title", null, node.name));
       g.appendChild(labelEl);
-
       const selectNode = (ev) => {
         ev.stopPropagation();
         state.graphSelectedNode = node.id;
@@ -1436,6 +2084,708 @@
     applyGraphTransform();
     renderGraphInspector(model);
   }
+
+  // ===== PHASE 2: BRIDGE MONITOR =====
+
+  function computeLifecycleStages(fu, fuEvents, fuAttempts, fuEvidence) {
+    const evTypes = new Set(fuEvents.map((e) => e.event_type));
+    const hasConfirmed = fuAttempts.some((a) => a.delivery_state === "confirmed");
+    const hasUncertain = fuAttempts.some((a) => a.delivery_state === "uncertain_unconfirmed") || fu.status === "uncertain_sent";
+    const hasFailed = fuAttempts.some((a) => a.delivery_state === "failed" || a.delivery_state === "refused");
+    const hasAttempt = fuAttempts.length > 0 || evTypes.has("CLAIMED") || evTypes.has("SEND_UNCERTAIN");
+    const hasReconcile = fuEvents.some((e) => e.category === "reconciliation");
+    const hasLateTimeout = fuEvidence.some((e) => e.evidence_kind === "late_timeout_report" || e.evidence_kind === "late_error_report");
+    const hasLateConfirmed = fuEvidence.some((e) => e.evidence_kind === "late_confirmed_receipt");
+
+    const memStatus = !fu.source_authorized
+      ? { cls: "stage-error", detail: "Μη διαθέσιμη / αποκρ." }
+      : (fu.source_state === "bound_current"
+        ? { cls: "stage-done", detail: `rev ${fu.bound_revision} (active)` }
+        : { cls: "stage-warn", detail: fu.source_state });
+
+    const candStatus = fu.candidate
+      ? { cls: "stage-done", detail: `${fu.candidate.decision} (${fu.candidate.reason || "—"})` }
+      : { cls: "stage-missing", detail: "Δεν καταγράφηκε" };
+
+    const enrollStatus = (evTypes.has("REVIEW_ENROLLED") || (fu.condition && fu.condition.bridge_m4_review))
+      ? { cls: "stage-done", detail: "review_enrolled" }
+      : (evTypes.has("CREATED")
+        ? { cls: "stage-current", detail: "Χειροκίνητη / μη εγγεγρ." }
+        : { cls: "stage-missing", detail: "Δεν καταγράφηκε" });
+
+    const reviewStatus = (fu.is_open && fu.next_eval_at)
+      ? { cls: fu.is_due ? "stage-warn" : "stage-current", detail: fu.is_due ? "Εκπρόθεσμο / Due" : "Προγραμματισμένο" }
+      : (evTypes.has("OWNER_SCHEDULE_CHANGED") || evTypes.has("LEASE_EXPIRED_RECLAIMED")
+        ? { cls: "stage-done", detail: "Καταγράφηκε αλλαγή" }
+        : { cls: "stage-missing", detail: "Χωρίς ενεργό recheck" });
+
+    const decisionStatus = hasAttempt
+      ? { cls: "stage-done", detail: `Αποφασίστηκε αποστολή (${fuAttempts.length})` }
+      : (evTypes.has("SEND_ABORTED_PRE_DISPATCH")
+        ? { cls: "stage-warn", detail: "Ακυρώθηκε πριν αποστολή" }
+        : { cls: "stage-missing", detail: "Δεν καταγράφηκε" });
+
+    let attemptStatus = { cls: "stage-missing", detail: "Καμία απόπειρα" };
+    if (hasAttempt) {
+      if (hasUncertain) {
+        attemptStatus = { cls: "stage-warn", detail: `uncertain (${fuAttempts.length})` };
+      } else if (hasConfirmed) {
+        attemptStatus = { cls: "stage-done", detail: `${fuAttempts.length} απόπειρα/ες` };
+      } else if (hasFailed) {
+        attemptStatus = { cls: "stage-error", detail: "failed / refused" };
+      } else {
+        attemptStatus = { cls: "stage-current", detail: "claimed (χωρίς receipt)" };
+      }
+    }
+
+    let receiptStatus = { cls: "stage-missing", detail: "Χωρίς επιβεβαίωση" };
+    if (hasConfirmed || hasLateConfirmed) {
+      receiptStatus = { cls: "stage-done", detail: hasLateConfirmed ? "late confirmed" : "message_id OK" };
+    } else if (hasUncertain || hasLateTimeout) {
+      receiptStatus = { cls: "stage-warn", detail: "Μη επιβεβαιωμένη" };
+    } else if (hasFailed) {
+      receiptStatus = { cls: "stage-error", detail: "Χωρίς receipt (σφάλμα)" };
+    }
+
+    const reconcileStatus = hasReconcile
+      ? { cls: (fu.status === "needs_rebind_review" || fu.has_restore_hold) ? "stage-warn" : "stage-done", detail: fu.has_restore_hold ? "restore hold" : "Καταγράφηκε" }
+      : { cls: "stage-missing", detail: "Δεν καταγράφηκε" };
+
+    let outcomeStatus = { cls: "stage-current", detail: fu.status };
+    if (fu.status === "completed") {
+      outcomeStatus = { cls: "stage-done", detail: fu.close_reason || "completed" };
+    } else if (fu.status === "cancelled" || fu.status === "expired") {
+      outcomeStatus = { cls: "stage-warn", detail: fu.close_reason || fu.status };
+    } else if (evTypes.has("OWNER_SCHEDULE_CHANGED") || evTypes.has("REBOUND_RESCHEDULED")) {
+      outcomeStatus = { cls: "stage-current", detail: "Επαναπρογραμματίστηκε" };
+    } else {
+      outcomeStatus = { cls: "stage-missing", detail: `Ανοιχτό (${fu.status})` };
+    }
+
+    const map = {
+      memory: memStatus,
+      candidate: candStatus,
+      enrollment: enrollStatus,
+      review: reviewStatus,
+      decision: decisionStatus,
+      attempt: attemptStatus,
+      receipt: receiptStatus,
+      reconciliation: reconcileStatus,
+      outcome: outcomeStatus,
+    };
+    return LIFECYCLE_STAGES.map((spec, idx) => ({
+      ...spec,
+      step: idx + 1,
+      cls: map[spec.key].cls,
+      detail: map[spec.key].detail,
+    }));
+  }
+
+  function filteredBridgeFollowups(br) {
+    const f = state.bridgeFilters;
+    const q = foldGreek(f.search).trim();
+    const list = (br.followups || []).filter((fu) => {
+      if (f.status === "open" && !fu.is_open) {
+        return false;
+      }
+      if (f.status === "held" && !["blocked", "needs_recheck", "needs_rebind_review", "uncertain_sent"].includes(fu.status) && !fu.has_restore_hold) {
+        return false;
+      }
+      if (f.status === "terminal" && fu.is_open) {
+        return false;
+      }
+      if (!["all", "open", "held", "terminal"].includes(f.status) && fu.status !== f.status) {
+        return false;
+      }
+      if (f.trigger !== "all" && fu.trigger_kind !== f.trigger) {
+        return false;
+      }
+      if (f.delivery !== "all" && fu.latest_delivery_state !== f.delivery) {
+        return false;
+      }
+      if (f.source === "expired" && !["expired", "archived"].includes(fu.source_state)) {
+        return false;
+      } else if (f.source !== "all" && f.source !== "expired" && fu.source_state !== f.source) {
+        return false;
+      }
+      if (q) {
+        const hay = foldGreek([
+          fu.id, fu.title_redacted ? "redacted unauthorized" : (fu.title || ""),
+          fu.bound_entity, fu.bound_attribute, fu.bound_slot_key,
+          fu.close_reason, fu.trigger_kind, fu.status,
+        ].join(" "));
+        if (!hay.includes(q)) {
+          return false;
+        }
+      }
+      return true;
+    });
+    return list;
+  }
+
+  function renderBridgeDetail(br, fu) {
+    const pane = dom["bridge-detail"];
+    clearNode(pane);
+    if (!fu) {
+      pane.appendChild(el("div", "empty-state", "Επιλέξτε μια υπόθεση Bridge για επιθεώρηση κύκλου ζωής, αποστολών και πηγής."));
+      return;
+    }
+
+    const fuEvents = (br.events || []).filter((e) => e.followup_id === fu.id);
+    const fuAttempts = (br.attempts || []).filter((a) => a.followup_id === fu.id);
+    const fuEvidence = (br.receipt_evidence || []).filter((e) => e.followup_id === fu.id);
+
+    // Header badges
+    const titleRow = el("div", "detail-title-row");
+    titleRow.appendChild(el("span", bridgeStatusBadgeClass(fu.status), fu.status));
+    titleRow.appendChild(deliveryBadge(fu.latest_delivery_state));
+    titleRow.appendChild(sourceBadge(fu.source_state));
+    titleRow.appendChild(el("span", "pill", fu.trigger_kind));
+    if (fu.has_restore_hold) {
+      titleRow.appendChild(el("span", "badge badge-warn", "restore_divergence"));
+    }
+    if (fu.has_active_lease) {
+      titleRow.appendChild(el("span", "badge badge-info", "active lease"));
+    }
+    pane.appendChild(titleRow);
+
+    if (fu.title_redacted) {
+      const notice = el("div", "redacted-notice", "Η πηγή μνήμης είναι ελλείπουσα, ξεχασμένη ή εκτός εξουσιοδότησης (fail-closed). Ο τίτλος, η οντότητα και η σύνοψη αποκρύπτονται.");
+      pane.appendChild(notice);
+    } else {
+      pane.appendChild(el("div", "detail-content-box", fu.title || fu.id));
+    }
+
+    // Interactive 9-stage lifecycle pipeline
+    const stages = computeLifecycleStages(fu, fuEvents, fuAttempts, fuEvidence);
+    const lcWrap = el("div", "lifecycle-wrap");
+    const lcHead = el("div", "lifecycle-head");
+    lcHead.appendChild(el("h3", null, "Κύκλος Ζωής (πραγματικά καταγεγραμμένες καταστάσεις)"));
+    if (state.selectedBridgeStage) {
+      const clr = el("button", "btn btn-small", "Καθαρισμός φίλτρου σταδίου");
+      clr.type = "button";
+      clr.addEventListener("click", () => {
+        state.selectedBridgeStage = null;
+        renderBridgeDetail(br, fu);
+      });
+      lcHead.appendChild(clr);
+    }
+    lcWrap.appendChild(lcHead);
+
+    const track = el("div", "lifecycle-track");
+    for (const st of stages) {
+      const isSel = state.selectedBridgeStage === st.key;
+      const btn = el("button", `stage-node ${st.cls}` + (isSel ? " stage-selected" : ""));
+      btn.type = "button";
+      btn.setAttribute("aria-pressed", isSel ? "true" : "false");
+      btn.appendChild(el("span", "stage-step-num", `${st.step}/9`));
+      btn.appendChild(el("span", "stage-title", st.label));
+      btn.appendChild(el("span", "stage-detail", st.detail));
+      btn.addEventListener("click", () => {
+        state.selectedBridgeStage = isSel ? null : st.key;
+        renderBridgeDetail(br, fu);
+      });
+      track.appendChild(btn);
+    }
+    lcWrap.appendChild(track);
+    pane.appendChild(lcWrap);
+
+    // Metadata KV grid
+    const kv = el("div", "kv-grid");
+    const pairs = [
+      ["Follow-up ID", fu.id, true],
+      ["Delivery Channel", fu.delivery_channel || "—", false],
+      ["Origin Channel", fu.origin_channel || "—", false],
+      ["Visibility", fu.visibility, false],
+      ["Επόμενη αξιολόγηση", formatDate(fu.next_eval_at) + (fu.is_due ? " (due)" : ""), false],
+      ["Deadline", fu.deadline ? formatDate(fu.deadline) : "Χωρίς deadline", false],
+      ["Send Budget", `${fu.sends_count} / ${fu.max_sends}`, false],
+      ["Backoff Step", String(fu.backoff_step), false],
+      ["Τελευταία επιβεβ. αποστολή", formatDateSec(fu.last_sent_at), false],
+      ["Τελευταίο message_id", fu.last_sent_msg_id || "—", true],
+      ["State Version / Lease Gen", `v${fu.state_version} / gen ${fu.lease_generation}`, true],
+      ["Λόγος κλεισίματος", fu.close_reason || "—", false],
+      ["Δημιουργήθηκε", formatDate(fu.created_at), false],
+      ["Ενημερώθηκε", formatDate(fu.updated_at), false],
+    ];
+    for (const [k, v, mono] of pairs) {
+      const item = el("div", "kv-item");
+      item.appendChild(el("div", "kv-label", k));
+      item.appendChild(el("div", mono ? "kv-val mono" : "kv-val", v));
+      kv.appendChild(item);
+    }
+    pane.appendChild(kv);
+
+    // Source Memory & Lineage section
+    const srcBox = el("div", "sub-list");
+    srcBox.appendChild(el("h3", null, "Πηγή Μνήμης & Γενεαλογία (Lineage)"));
+    if (fu.source_authorized && fu.bound_fact_id) {
+      const fact = currentFactMap().get(fu.bound_fact_id);
+      const revNote = fu.source_fact_current_revision !== null && fu.source_fact_current_revision !== fu.bound_revision
+        ? ` (bound rev ${fu.bound_revision} → current rev ${fu.source_fact_current_revision})`
+        : ` (rev ${fu.bound_revision})`;
+      const btn = el("button", "link-btn", `Άνοιγμα πηγής στις Μνήμες${revNote}` + (fact ? ` • ${fact.content.slice(0, 72)}` : ""));
+      btn.type = "button";
+      btn.addEventListener("click", () => jumpToFact(fu.bound_fact_id));
+      srcBox.appendChild(btn);
+
+      if (fu.source_superseded_by) {
+        const sbtn = el("button", "link-btn", `Αντικαταστάθηκε από (superseded_by): ${fu.source_superseded_by}`);
+        sbtn.type = "button";
+        sbtn.addEventListener("click", () => jumpToFact(fu.source_superseded_by));
+        srcBox.appendChild(sbtn);
+      }
+    } else {
+      srcBox.appendChild(el("div", "muted-note", "Η δεσμευμένη πηγή μνήμης δεν είναι προσβάσιμη ή δεν υπάρχει."));
+    }
+
+    if (fu.dependency_followup_id) {
+      const dbtn = el("button", "link-btn", `Εξάρτηση από follow-up: ${fu.dependency_followup_id}`);
+      dbtn.type = "button";
+      dbtn.addEventListener("click", () => jumpToBridgeCase(fu.dependency_followup_id));
+      srcBox.appendChild(dbtn);
+    }
+
+    for (const lk of fu.fact_links || []) {
+      if (lk.accessible && lk.fact_id) {
+        const btn = el("button", "link-btn", `[${lk.role}] rev ${lk.linked_revision}→${lk.current_revision ?? "?"} (${lk.fact_effective_status || "—"}) • ${lk.fact_id}`);
+        btn.type = "button";
+        btn.addEventListener("click", () => jumpToFact(lk.fact_id));
+        srcBox.appendChild(btn);
+      } else {
+        srcBox.appendChild(el("div", "muted-note", `[${lk.role}] αναφορά μη διαθέσιμη ή μη εξουσιοδοτημένη (rev ${lk.linked_revision ?? "?"})`));
+      }
+    }
+    pane.appendChild(srcBox);
+
+    // Delivery Attempts & Receipt Evidence
+    const dlvBox = el("div", "sub-list");
+    dlvBox.appendChild(el("h3", null, `Απόπειρες Αποστολής (${fuAttempts.length}) & Αποδείξεις (${fuEvidence.length})`));
+    if (!fuAttempts.length && !fuEvidence.length) {
+      dlvBox.appendChild(el("div", "muted-note", "Δεν έχουν καταγραφεί απόπειρες αποστολής για αυτή την υπόθεση."));
+    } else {
+      for (const a of fuAttempts) {
+        const row = el("div", "case-event-row" + (a.delivery_state === "failed" || a.delivery_state === "refused" ? " sev-error" : (a.delivery_state === "uncertain_unconfirmed" || a.delivery_state === "attempted_unconfirmed" ? " sev-warning" : "")));
+        const head = el("div", "case-event-head");
+        head.appendChild(deliveryBadge(a.delivery_state));
+        head.appendChild(el("span", "pill mono", a.status));
+        head.appendChild(el("span", "muted-note", formatDateSec(a.created_at)));
+        if (a.message_id) {
+          head.appendChild(el("span", "pill mono", "msg: " + a.message_id));
+        }
+        if (a.error_code) {
+          head.appendChild(el("span", "badge badge-error", a.error_code));
+        }
+        row.appendChild(head);
+        dlvBox.appendChild(row);
+      }
+      for (const ev of fuEvidence) {
+        const row = el("div", "case-event-row " + (ev.evidence_kind === "late_confirmed_receipt" ? "" : "sev-warning"));
+        const head = el("div", "case-event-head");
+        head.appendChild(el("span", "badge " + (ev.evidence_kind === "late_confirmed_receipt" ? "badge-active" : "badge-warn"), ev.evidence_kind));
+        head.appendChild(el("span", "muted-note", formatDateSec(ev.recorded_at)));
+        if (ev.error_code) {
+          head.appendChild(el("span", "pill mono", ev.error_code));
+        }
+        row.appendChild(head);
+        if (ev.raw_outcome) {
+          row.appendChild(el("div", "muted-note", ev.raw_outcome));
+        }
+        dlvBox.appendChild(row);
+      }
+    }
+    pane.appendChild(dlvBox);
+
+    // Stage-filtered Authorized Event History
+    const stageEvents = state.selectedBridgeStage
+      ? new Set(STAGE_EVENT_MAP[state.selectedBridgeStage] || [])
+      : null;
+    const shownEvents = stageEvents
+      ? fuEvents.filter((e) => stageEvents.has(e.event_type))
+      : fuEvents;
+
+    const evBox = el("div", "sub-list");
+    const evHeader = el("div", "lifecycle-head");
+    evHeader.appendChild(el("h3", null, `Ιστορικό Συμβάντων (${shownEvents.length}/${fuEvents.length})`));
+    const openTlBtn = el("button", "btn btn-small", "Στο Χρονολόγιο Bridge");
+    openTlBtn.type = "button";
+    openTlBtn.addEventListener("click", () => jumpToBridgeTimelineForCase(fu.id));
+    evHeader.appendChild(openTlBtn);
+    evBox.appendChild(evHeader);
+
+    if (!shownEvents.length) {
+      evBox.appendChild(el("div", "muted-note", stageEvents ? "Δεν καταγράφηκαν συμβάντα για το επιλεγμένο στάδιο." : "Δεν υπάρχουν καταγεγραμμένα συμβάντα."));
+    } else {
+      const list = el("div", "case-event-list");
+      for (const ev of shownEvents.slice(0, 40)) {
+        const row = el("div", `case-event-row sev-${ev.severity}`);
+        const head = el("div", "case-event-head");
+        head.appendChild(el("span", "muted-note", formatDateSec(ev.ts)));
+        head.appendChild(el("span", "pill mono", ev.event_type));
+        if (ev.old_status || ev.new_status) {
+          head.appendChild(el("span", "muted-note", `${ev.old_status || "—"} → ${ev.new_status || "—"}`));
+        }
+        head.appendChild(el("span", "muted-note", ev.actor));
+        row.appendChild(head);
+        const detailChips = formatDetailChips(ev.detail, ev.detail_redacted);
+        if (detailChips) {
+          row.appendChild(detailChips);
+        }
+        list.appendChild(row);
+      }
+      evBox.appendChild(list);
+    }
+    pane.appendChild(evBox);
+  }
+
+  function formatDetailChips(detail, redacted) {
+    const entries = Object.entries(detail || {}).filter(([, v]) => v !== null && v !== undefined && v !== "");
+    if (!entries.length && !redacted) {
+      return null;
+    }
+    const wrap = el("div", "bt-chips");
+    for (const [k, v] of entries.slice(0, 6)) {
+      wrap.appendChild(el("span", "pill mono", `${k}=${String(v)}`));
+    }
+    if (redacted) {
+      wrap.appendChild(el("span", "badge badge-warn", "redacted"));
+    }
+    return wrap;
+  }
+
+  function renderBridgeMonitor() {
+    const br = currentBridge();
+    const unavailBanner = dom["bridge-unavailable-banner"];
+    const warningsHost = dom["bridge-warnings-host"];
+    const shell = dom["bridge-content-shell"];
+    clearNode(warningsHost);
+
+    if (!br || br.status !== "ok") {
+      unavailBanner.hidden = false;
+      dom["bridge-unavailable-reason"].textContent = bridgeReasonLabel(br ? br.reason : "bridge_db_missing");
+      dom["bridge-try-demo"].hidden = state.demoMode;
+      shell.hidden = true;
+      return;
+    }
+    unavailBanner.hidden = true;
+    shell.hidden = false;
+
+    const op = br.operational_mode || {};
+    const warnings = (op.available && Array.isArray(op.warnings)) ? op.warnings : [];
+    for (const w of warnings) {
+      const b = el("div", "banner banner-warn");
+      const text = w === "shared_owner_channels_requires_include_unscoped"
+        ? "Το Astakos Memory έχει ενεργό shared_owner_channels, αλλά το Bridge έχει automatic_include_unscoped=false."
+        : w;
+      b.appendChild(el("strong", null, "Προειδοποίηση συμβατότητας:"));
+      b.appendChild(el("span", null, text));
+      warningsHost.appendChild(b);
+    }
+    if (br.reservation && br.reservation.status === "quarantined") {
+      const b = el("div", "banner banner-warn");
+      b.appendChild(el("strong", null, "Κράτηση αποστολής σε καραντίνα (quarantined):"));
+      b.appendChild(el("span", null, `Υπάρχει αβέβαιη προηγούμενη αποστολή (${br.reservation.delivery_channel}, ενημέρωση ${formatDateSec(br.reservation.updated_at)}).`));
+      warningsHost.appendChild(b);
+    }
+
+    // Status & Cron strip
+    const strip = dom["bridge-status-strip"];
+    clearNode(strip);
+    const cron = br.cron || {};
+    const metaPairs = [
+      ["Λειτουργία", modeDisplayLabel(br)],
+      ["Κανάλι", op.available ? op.channel : "—"],
+      ["Αυτόματη ροή", op.available ? `${op.automatic_status} (level ${op.automatic_level}/${op.automatic_ceiling})` : "μη διαθέσιμο"],
+      ["Cron Schedule", cron.available ? `${cron.schedule_display} (${cron.state || "—"})` : "μη διαθέσιμο"],
+      ["Τελευταίο Cron", cron.available ? `${formatDateSec(cron.last_run_at)} • ${cron.last_status || "—"}` : "μη διαθέσιμο"],
+      ["Επόμενο Cron", cron.available ? formatDateSec(cron.next_run_at) : "—"],
+      ["Snapshot Bridge", formatDateSec(br.as_of) + ` (${br.duration_ms} ms)`],
+    ];
+    for (const [k, v] of metaPairs) {
+      const p = el("div", "meta-pair");
+      p.appendChild(el("strong", null, k + ":"));
+      p.appendChild(el("span", null, v));
+      strip.appendChild(p);
+    }
+
+    // KPI grid
+    const kpiHost = dom["bridge-kpis"];
+    clearNode(kpiHost);
+    const st = br.statuses || {};
+    const dc = br.delivery_counters || {};
+    const cand = br.candidate_diagnostics || {};
+    const heldCount = (st.blocked || 0) + (st.needs_recheck || 0) + (st.needs_rebind_review || 0);
+    const kpis = [
+      ["Ενεργά (active)", st.active || 0, "Ανοιχτές παρακολουθήσεις", "kpi-active"],
+      ["Σε αναμονή / Rebind", heldCount, "blocked / recheck / rebind", heldCount > 0 ? "kpi-expired" : "kpi-archived"],
+      ["Αβέβαιη αποστολή", st.uncertain_sent || 0, "Απαιτεί έλεγχο (uncertain_sent)", (st.uncertain_sent || 0) > 0 ? "kpi-expired" : "kpi-archived"],
+      ["Ολοκληρωμένα", st.completed || 0, "completed", "kpi-active"],
+      ["Ακυρωμένα / Ληγμένα", (st.cancelled || 0) + (st.expired || 0), "cancelled + expired", "kpi-archived"],
+      ["Επιβεβ. Αποστολές", dc.confirmed ?? 0, "sent με έγκυρο message_id", "kpi-active"],
+      ["Απόπειρες / Αποτυχίες", (dc.attempted_unconfirmed ?? 0) + (dc.failed ?? 0) + (dc.refused ?? 0), "μη επιβεβ. + failed + refused", ((dc.failed || 0) + (dc.refused || 0)) > 0 ? "kpi-forgotten" : "kpi-archived"],
+      ["Υποψήφιοι (Detected)", cand.available ? cand.detected : "—", cand.available ? `Εγγεγραμμένοι: ${(cand.decisions && cand.decisions.enrolled) || 0}` : "Τηλεμετρία μη διαθέσιμη", "kpi-accent"],
+    ];
+    for (const [label, val, sub, cls] of kpis) {
+      const card = el("div", "kpi-card " + cls);
+      card.appendChild(el("span", "kpi-label", label));
+      card.appendChild(el("span", "kpi-value", String(val)));
+      card.appendChild(el("span", "kpi-sub", sub));
+      kpiHost.appendChild(card);
+    }
+
+    // Upcoming actions strip
+    const upHost = dom["bridge-upcoming-list"];
+    clearNode(upHost);
+    const upcoming = br.upcoming_actions || [];
+    if (!upcoming.length) {
+      upHost.appendChild(el("div", "muted-note", "Δεν υπάρχουν επερχόμενες προγραμματισμένες ενέργειες."));
+    } else {
+      for (const act of upcoming.slice(0, 8)) {
+        const btn = el("button", "upcoming-item" + (act.is_due ? " is-due" : ""));
+        btn.type = "button";
+        const top = el("div", "upcoming-item-top");
+        top.appendChild(el("span", act.is_due ? "badge badge-warn" : "badge badge-info", act.is_due ? "DUE" : "UPCOMING"));
+        top.appendChild(el("span", "muted-note", formatDate(act.next_eval_at)));
+        btn.appendChild(top);
+        btn.appendChild(el("div", "upcoming-item-title", act.title_redacted ? "[Πηγή μη εξουσιοδοτημένη]" : (act.title || act.followup_id)));
+        const meta = el("div", "upcoming-item-meta");
+        meta.appendChild(el("span", null, act.trigger_kind));
+        meta.appendChild(el("span", null, `budget ${act.sends_count}/${act.max_sends}`));
+        meta.appendChild(el("span", null, act.delivery_channel));
+        btn.appendChild(meta);
+        btn.addEventListener("click", () => {
+          state.selectedBridgeId = act.followup_id;
+          state.selectedBridgeStage = null;
+          renderBridgeMonitor();
+        });
+        upHost.appendChild(btn);
+      }
+    }
+
+    // Trigger filter options
+    const triggers = Array.from(new Set((br.followups || []).map((x) => x.trigger_kind).filter(Boolean))).sort();
+    state.bridgeFilters.trigger = populateSelectOptions(dom["bridge-trigger-filter"], triggers, "Όλα τα triggers", state.bridgeFilters.trigger);
+
+    // Filtered list & detail
+    const list = filteredBridgeFollowups(br);
+    dom["bridge-count"].textContent = `${list.length} από ${(br.followups || []).length} εξουσιοδοτημένες υποθέσεις`;
+    if (!state.selectedBridgeId || !list.some((x) => x.id === state.selectedBridgeId)) {
+      state.selectedBridgeId = list.length ? list[0].id : null;
+      state.selectedBridgeStage = null;
+    }
+
+    const listEl = dom["bridge-list"];
+    clearNode(listEl);
+    if (!list.length) {
+      listEl.appendChild(el("div", "empty-state", "Καμία υπόθεση Bridge δεν ταιριάζει με τα φίλτρα."));
+      renderBridgeDetail(br, null);
+      return;
+    }
+
+    for (const fu of list) {
+      const btn = el("button", "fact-row" + (fu.id === state.selectedBridgeId ? " selected" : "") + (!fu.is_open ? " historical" : ""));
+      btn.type = "button";
+      btn.setAttribute("role", "option");
+      btn.setAttribute("aria-selected", fu.id === state.selectedBridgeId ? "true" : "false");
+
+      const top = el("div", "fact-row-top");
+      top.appendChild(el("span", bridgeStatusBadgeClass(fu.status), fu.status));
+      top.appendChild(deliveryBadge(fu.latest_delivery_state));
+      if (!fu.source_authorized) {
+        top.appendChild(el("span", "badge badge-error", "redacted"));
+      } else if (fu.source_state !== "bound_current") {
+        top.appendChild(sourceBadge(fu.source_state));
+      }
+      btn.appendChild(top);
+
+      btn.appendChild(el("div", "fact-row-content", fu.title_redacted ? "[Πηγή μη διαθέσιμη / μη εξουσιοδοτημένη]" : (fu.title || fu.id)));
+
+      const meta = el("div", "fact-row-meta");
+      meta.appendChild(el("span", null, fu.trigger_kind));
+      meta.appendChild(el("span", null, `sends ${fu.sends_count}/${fu.max_sends}`));
+      if (fu.is_open && fu.next_eval_at) {
+        meta.appendChild(el("span", null, (fu.is_due ? "due: " : "eval: ") + formatDate(fu.next_eval_at)));
+      }
+      meta.appendChild(el("span", null, formatDate(fu.updated_at)));
+      btn.appendChild(meta);
+
+      btn.addEventListener("click", () => {
+        state.selectedBridgeId = fu.id;
+        state.selectedBridgeStage = null;
+        renderBridgeMonitor();
+      });
+      listEl.appendChild(btn);
+    }
+
+    renderBridgeDetail(br, list.find((x) => x.id === state.selectedBridgeId) || list[0]);
+  }
+
+  // ===== PHASE 2: BRIDGE TIMELINE =====
+
+  function buildBridgeTimelineStream(br) {
+    const items = [];
+    const fuMap = new Map((br.followups || []).map((f) => [f.id, f]));
+
+    for (const ev of br.events || []) {
+      items.push({
+        kind: "event",
+        ts: ev.ts,
+        type: ev.event_type,
+        category: ev.category,
+        severity: ev.severity,
+        followup_id: ev.followup_id,
+        actor: ev.actor,
+        statusTransition: (ev.old_status || ev.new_status) ? `${ev.old_status || "—"} → ${ev.new_status || "—"}` : "",
+        detail: ev.detail,
+        redacted: ev.detail_redacted,
+        fu: fuMap.get(ev.followup_id) || null,
+      });
+    }
+    for (const att of br.attempts || []) {
+      const sev = (att.delivery_state === "failed" || att.delivery_state === "refused") ? "error"
+        : (att.delivery_state === "uncertain_unconfirmed" || att.delivery_state === "attempted_unconfirmed" ? "warning" : "info");
+      items.push({
+        kind: "attempt",
+        ts: att.finished_at || att.created_at,
+        type: `DELIVERY_${att.delivery_state.toUpperCase()}`,
+        category: "delivery",
+        severity: sev,
+        followup_id: att.followup_id,
+        actor: att.target_channel || "delivery",
+        statusTransition: att.status,
+        detail: {
+          attempt_id: att.attempt_id,
+          message_id: att.message_id,
+          error_code: att.error_code,
+        },
+        redacted: false,
+        fu: fuMap.get(att.followup_id) || null,
+      });
+    }
+    for (const rc of br.receipt_evidence || []) {
+      const sev = rc.evidence_kind === "late_confirmed_receipt" ? "info" : "warning";
+      items.push({
+        kind: "receipt",
+        ts: rc.recorded_at || rc.observed_at,
+        type: rc.evidence_kind.toUpperCase(),
+        category: "delivery",
+        severity: sev,
+        followup_id: rc.followup_id,
+        actor: rc.target_channel || "receipt",
+        statusTransition: "",
+        detail: {
+          attempt_id: rc.attempt_id,
+          message_id: rc.message_id,
+          error_code: rc.error_code,
+        },
+        redacted: false,
+        fu: fuMap.get(rc.followup_id) || null,
+      });
+    }
+    return items;
+  }
+
+  function renderBridgeTimeline() {
+    const host = dom["bt-list"];
+    clearNode(host);
+    const br = currentBridge();
+    if (!br || br.status !== "ok") {
+      dom["bt-count"].textContent = "0 συμβάντα";
+      host.appendChild(el("div", "empty-state", bridgeReasonLabel(br ? br.reason : "bridge_db_missing")));
+      return;
+    }
+
+    const stream = buildBridgeTimelineStream(br);
+    const types = Array.from(new Set(stream.map((x) => x.type))).sort();
+    const caseIds = (br.followups || []).map((f) => f.id);
+    const caseLabels = new Map((br.followups || []).map((f) => [
+      f.id,
+      f.title_redacted ? `[redacted] ${f.id.slice(0, 12)}` : `${(f.title || f.id).slice(0, 38)} (${f.id.slice(0, 8)})`,
+    ]));
+
+    state.btFilters.type = populateSelectOptions(dom["bt-type"], types, "Όλοι οι τύποι", state.btFilters.type);
+    state.btFilters.caseId = populateSelectOptions(dom["bt-case"], caseIds, "Όλες οι υποθέσεις", state.btFilters.caseId, caseLabels);
+
+    const f = state.btFilters;
+    const q = foldGreek(f.search).trim();
+    const filtered = stream.filter((item) => {
+      if (f.category !== "all" && item.category !== f.category) {
+        return false;
+      }
+      if (f.type !== "all" && item.type !== f.type) {
+        return false;
+      }
+      if (f.caseId !== "all" && item.followup_id !== f.caseId) {
+        return false;
+      }
+      if (f.severity !== "all" && item.severity !== f.severity) {
+        return false;
+      }
+      if (q) {
+        const hay = foldGreek([
+          item.type, item.category, item.actor, item.followup_id, item.statusTransition,
+          item.fu && !item.fu.title_redacted ? item.fu.title : "",
+          JSON.stringify(item.detail || {}),
+        ].join(" "));
+        if (!hay.includes(q)) {
+          return false;
+        }
+      }
+      return true;
+    });
+
+    filtered.sort((a, b) => {
+      const ta = Date.parse(a.ts || "") || 0;
+      const tb = Date.parse(b.ts || "") || 0;
+      return f.sort === "asc" ? ta - tb : tb - ta;
+    });
+
+    dom["bt-count"].textContent = `${filtered.length} από ${stream.length} εξουσιοδοτημένα συμβάντα`;
+    if (!filtered.length) {
+      host.appendChild(el("div", "empty-state", "Κανένα συμβάν Bridge δεν ταιριάζει με τα φίλτρα."));
+      return;
+    }
+
+    for (const item of filtered.slice(0, 300)) {
+      const row = el("div", `bt-row sev-${item.severity}`);
+      row.appendChild(el("span", "muted-note", formatDateSec(item.ts)));
+
+      const sevCls = item.severity === "error" ? "badge-error" : (item.severity === "warning" ? "badge-warn" : "badge-info");
+      row.appendChild(el("span", "badge " + sevCls, item.severity + " • " + item.category));
+
+      const typeCol = el("div", "bt-detail-block");
+      typeCol.appendChild(el("span", "pill mono", item.type));
+      if (item.statusTransition) {
+        typeCol.appendChild(el("span", "muted-note", item.statusTransition));
+      }
+      row.appendChild(typeCol);
+
+      const mid = el("div", "bt-detail-block");
+      const fuTitle = item.fu ? (item.fu.title_redacted ? "[Πηγή μη εξουσιοδοτημένη]" : item.fu.title) : item.followup_id;
+      mid.appendChild(el("div", null, fuTitle || item.followup_id));
+      const chips = formatDetailChips(item.detail, item.redacted);
+      if (chips) {
+        mid.appendChild(chips);
+      }
+      row.appendChild(mid);
+
+      const actions = el("div", "bt-actions");
+      const caseBtn = el("button", "btn btn-small", "Υπόθεση");
+      caseBtn.type = "button";
+      caseBtn.addEventListener("click", () => jumpToBridgeCase(item.followup_id));
+      actions.appendChild(caseBtn);
+      if (item.fu && item.fu.source_authorized && item.fu.bound_fact_id) {
+        const memBtn = el("button", "btn btn-small", "Μνήμη");
+        memBtn.type = "button";
+        memBtn.addEventListener("click", () => jumpToFact(item.fu.bound_fact_id));
+        actions.appendChild(memBtn);
+      }
+      row.appendChild(actions);
+      host.appendChild(row);
+    }
+  }
+
+  // ===== PHASE 1: MEMORY TIMELINE =====
 
   function renderTimeline() {
     const snap = state.snapshot;
@@ -1483,7 +2833,7 @@
 
     for (const ev of filtered) {
       const row = el("div", "timeline-row");
-      row.appendChild(el("span", "muted-note", formatDate(ev.ts)));
+      row.appendChild(el("span", "muted-note", formatDateSec(ev.ts)));
       row.appendChild(el("span", "pill", ev.action));
       row.appendChild(el("span", "muted-note", "source: " + (ev.source || "—")));
 
@@ -1505,20 +2855,38 @@
     }
   }
 
+  // ===== DIAGNOSTICS (MEMORY + BRIDGE) =====
+
+  function renderKvChips(host, entries) {
+    const grid = el("div", "rel-chip-grid");
+    for (const [k, v, mono] of entries) {
+      const item = el("div", "kv-item");
+      item.appendChild(el("div", mono ? "kv-label mono" : "kv-label", k));
+      item.appendChild(el("div", "kv-val", v === null || v === undefined ? "μη διαθέσιμο" : String(v)));
+      grid.appendChild(item);
+    }
+    host.appendChild(grid);
+  }
+
   function renderDiagnostics() {
     const snap = state.snapshot;
     const curatorHost = dom["diag-curator-host"];
     const relHost = dom["diag-rel-host"];
     const relStatusHost = dom["diag-rel-status-host"];
-    clearNode(curatorHost);
-    clearNode(relHost);
-    clearNode(relStatusHost);
+    const brCandHost = dom["diag-bridge-candidates"];
+    const brHoldHost = dom["diag-bridge-holds"];
+    const brRecHost = dom["diag-bridge-reconcile"];
+    const brDlvHost = dom["diag-bridge-delivery"];
+    const brHealthHost = dom["diag-bridge-health"];
 
+    for (const h of [curatorHost, relHost, relStatusHost, brCandHost, brHoldHost, brRecHost, brDlvHost, brHealthHost]) {
+      clearNode(h);
+    }
     if (!snap) {
       return;
     }
 
-    // 1. Ordinary curator metrics
+    // Memory Curator metrics
     const ordinary = snap.metrics || [];
     if (!ordinary.length) {
       curatorHost.appendChild(el("div", "empty-state", "Δεν έχει καταγραφεί τηλεμετρία curator για αυτό το προφίλ."));
@@ -1532,8 +2900,7 @@
           count: Number(m.count || 0),
           barClass: m.outcome === "ok" ? "bar-active" : (m.outcome === "noop" ? "bar-archived" : "bar-expired"),
         })),
-        totalRuns,
-        "Χωρίς δεδομένα."
+        totalRuns, "Χωρίς δεδομένα."
       );
       curatorHost.appendChild(chartBox);
 
@@ -1545,7 +2912,6 @@
       }
       thead.appendChild(htr);
       table.appendChild(thead);
-
       const tbody = el("tbody");
       for (const m of ordinary) {
         const tr = el("tr");
@@ -1559,11 +2925,11 @@
       curatorHost.appendChild(table);
     }
 
-    // 2. Relationship outcomes (explicit actual keys, no fabricated acceptance rate)
+    // Memory relationship outcomes
     const relOut = snap.relationship_outcomes || {};
     const relKeys = Object.keys(relOut).sort();
     if (!relKeys.length) {
-      relHost.appendChild(el("div", "empty-state", "Δεν έχει καταγραφεί τηλεμετρία σχέσεων (relationship:*) ακόμα. Αυτό διακρίνεται από μηδενικές τιμές."));
+      relHost.appendChild(el("div", "empty-state", "Δεν έχει καταγραφεί τηλεμετρία σχέσεων (relationship:*) ακόμα."));
     } else {
       const wrap = el("div", "rel-sections");
       const pipelineKeys = ["proposed", "validated", "evidence_validated", "persisted", "unchanged"];
@@ -1579,42 +2945,158 @@
         }
         const section = el("div", "sub-list");
         section.appendChild(el("h3", null, title));
-        const grid = el("div", "rel-chip-grid");
-        for (const k of present) {
-          const item = el("div", "kv-item");
-          item.appendChild(el("div", "kv-label mono", k));
-          item.appendChild(el("div", "kv-val", String(relOut[k])));
-          grid.appendChild(item);
-        }
-        section.appendChild(grid);
+        renderKvChips(section, present.map((k) => [k, relOut[k], true]));
         wrap.appendChild(section);
       }
-
       renderGroup("Ροή Επικύρωσης & Αποθήκευσης", pipelineKeys);
       renderGroup("Απορρίψεις ανά Αιτία", rejectedKeys);
       renderGroup("Κύκλος Ζωής & Ανάκληση (1/2-hop)", lifecycleKeys);
       renderGroup("Λοιποί Μετρητές", otherKeys);
-
-      const note = el("div", "muted-note", "Σημείωση: Το validated περιλαμβάνει και διατηρημένες ακμές split ή αξιόπιστες δομημένες εγγραφές· δεν ισοδυναμεί αναγκαστικά με persisted.");
-      wrap.appendChild(note);
       relHost.appendChild(wrap);
     }
 
-    // 3. Scoped relationship statuses
-    const relSt = snap.relationship_statuses || {};
-    const stEntries = Object.entries(relSt);
-    if (!stEntries.length) {
-      relStatusHost.appendChild(el("div", "empty-state", "Δεν υπάρχουν εξουσιοδοτημένες γραμμές στον πίνακα entity_relationships για αυτό το scope."));
+    // Memory relationship statuses
+    const relStEntries = Object.entries(snap.relationship_statuses || {});
+    if (!relStEntries.length) {
+      relStatusHost.appendChild(el("div", "empty-state", "Δεν υπάρχουν εξουσιοδοτημένες γραμμές στον πίνακα entity_relationships."));
     } else {
-      const grid = el("div", "rel-chip-grid");
-      for (const [k, v] of stEntries) {
-        const item = el("div", "kv-item");
-        item.appendChild(el("div", "kv-label", k === "forgotten" ? "forgotten (πλήθος μόνο)" : k));
-        item.appendChild(el("div", "kv-val", String(v)));
-        grid.appendChild(item);
-      }
-      relStatusHost.appendChild(grid);
+      renderKvChips(relStatusHost, relStEntries.map(([k, v]) => [k === "forgotten" ? "forgotten (πλήθος μόνο)" : k, v, false]));
     }
+
+    // Bridge Diagnostics
+    const br = currentBridge();
+    if (!br || br.status !== "ok") {
+      const msg = bridgeReasonLabel(br ? br.reason : "bridge_db_missing");
+      for (const h of [brCandHost, brHoldHost, brRecHost, brDlvHost]) {
+        h.appendChild(el("div", "empty-state", msg));
+      }
+      renderKvChips(brHealthHost, [
+        ["Memory DB Schema", `v${snap.schema}`, false],
+        ["Memory Snapshot", formatDateSec(snap.as_of), false],
+        ["Memory Query Time", `${snap.duration_ms} ms`, false],
+        ["Bridge Status", "unavailable", true],
+        ["Bridge Reason", br ? br.reason : "bridge_db_missing", true],
+      ]);
+      return;
+    }
+
+    // Candidates
+    const cand = br.candidate_diagnostics || {};
+    if (!cand.available) {
+      brCandHost.appendChild(el("div", "empty-state", "Τηλεμετρία υποψηφίων μη διαθέσιμη (λείπει έγκυρο Bridge config). Αυτό διακρίνεται από μηδενικές τιμές."));
+    } else {
+      const decEntries = Object.entries(cand.decisions || {}).sort((a, b) => b[1] - a[1]);
+      if (decEntries.length) {
+        const total = decEntries.reduce((acc, [, n]) => acc + n, 0);
+        const chartBox = el("div", "svg-chart-host");
+        renderSvgBarChart(chartBox, decEntries.map(([label, count]) => ({
+          label, count,
+          barClass: label === "enrolled" ? "bar-active" : (label === "rejected" ? "bar-forgotten" : "bar-expired"),
+        })), total, "Χωρίς υποψηφίους.");
+        brCandHost.appendChild(chartBox);
+      } else {
+        brCandHost.appendChild(el("div", "empty-state", "0 καταγεγραμμένοι υποψήφιοι στο candidate_cases."));
+      }
+      renderKvChips(brCandHost, [
+        ["automatic_status", cand.automatic_status, true],
+        ["level / ceiling", `${cand.automatic_level}/${cand.automatic_ceiling}`, true],
+        ["processing_failures", cand.processing_failures, true],
+        ["last_page_size", cand.last_page_size, true],
+        ["sweep_pending", cand.sweep_pending === null ? null : String(cand.sweep_pending), true],
+      ]);
+    }
+
+    // Holds & Rejections
+    const holds = br.hold_reasons || {};
+    const rejEntries = (cand.available && cand.rejections) ? Object.entries(cand.rejections).sort((a, b) => b[1] - a[1]) : [];
+    const holdWrap = el("div", "rel-sections");
+    const curSec = el("div", "sub-list");
+    curSec.appendChild(el("h3", null, "Τρέχουσες Καταστάσεις Αναμονής / Ελέγχου"));
+    renderKvChips(curSec, [
+      ["blocked", holds.blocked ?? 0, true],
+      ["needs_recheck", holds.needs_recheck ?? 0, true],
+      ["needs_rebind_review", holds.needs_rebind_review ?? 0, true],
+      ["uncertain_sent", holds.uncertain_sent ?? 0, true],
+      ["restore_divergence", holds.restore_divergence ?? 0, true],
+      ["reservation_quarantined", holds.reservation_quarantined ?? 0, true],
+      ["source_redacted", holds.source_redacted ?? 0, true],
+    ]);
+    holdWrap.appendChild(curSec);
+    if (rejEntries.length) {
+      const rejSec = el("div", "sub-list");
+      rejSec.appendChild(el("h3", null, "Λόγοι Απόρριψης Υποψηφίων (candidate_cases)"));
+      renderKvChips(rejSec, rejEntries.map(([k, v]) => [k, v, true]));
+      holdWrap.appendChild(rejSec);
+    }
+    const evHolds = Object.entries(holds.events || {}).sort((a, b) => b[1] - a[1]);
+    if (evHolds.length) {
+      const evSec = el("div", "sub-list");
+      evSec.appendChild(el("h3", null, "Συμβάντα Hold / Προειδοποιήσεων"));
+      renderKvChips(evSec, evHolds.map(([k, v]) => [k, v, true]));
+      holdWrap.appendChild(evSec);
+    }
+    brHoldHost.appendChild(holdWrap);
+
+    // Reconciliation
+    const recEntries = Object.entries(br.reconciliation_outcomes || {}).sort((a, b) => b[1] - a[1]);
+    if (!recEntries.length) {
+      brRecHost.appendChild(el("div", "empty-state", "0 καταγεγραμμένα συμβάντα συμφιλίωσης στις εξουσιοδοτημένες υποθέσεις."));
+    } else {
+      renderKvChips(brRecHost, recEntries.map(([k, v]) => [k, v, true]));
+    }
+
+    // Delivery counters + Review telemetry
+    const dlvWrap = el("div", "rel-sections");
+    const dc = br.delivery_counters || {};
+    const dSec = el("div", "sub-list");
+    dSec.appendChild(el("h3", null, "Αποστολές & Αποδείξεις"));
+    renderKvChips(dSec, [
+      ["confirmed (receipt)", dc.confirmed ?? 0, true],
+      ["scheduled_open", dc.scheduled_open ?? 0, true],
+      ["attempted_unconfirmed", dc.attempted_unconfirmed ?? 0, true],
+      ["uncertain_unconfirmed", dc.uncertain_unconfirmed ?? 0, true],
+      ["refused", dc.refused ?? 0, true],
+      ["failed", dc.failed ?? 0, true],
+      ["late_confirmed_receipt", dc.late_confirmed_receipt ?? 0, true],
+      ["late_timeout_report", dc.late_timeout_report ?? 0, true],
+      ["late_error_report", dc.late_error_report ?? 0, true],
+    ]);
+    dlvWrap.appendChild(dSec);
+
+    const rev = br.review_telemetry || {};
+    const rSec = el("div", "sub-list");
+    rSec.appendChild(el("h3", null, "Review Telemetry (m4_review)"));
+    if (!rev.available) {
+      rSec.appendChild(el("div", "muted-note", "Μη διαθέσιμη τηλεμετρία review (απουσία kv/config)."));
+    } else {
+      renderKvChips(rSec, [
+        ["wakeups", rev.wakeups, true],
+        ["review_claims", rev.review_claims, true],
+        ["evaluations", rev.evaluations, true],
+        ["measured_calls", rev.measured_calls, true],
+        ["total_tokens", rev.total_tokens, true],
+        ["batch_in_flight", String(rev.batch_in_flight), true],
+      ]);
+    }
+    dlvWrap.appendChild(rSec);
+    brDlvHost.appendChild(dlvWrap);
+
+    // Health & freshness
+    const h = br.db_health || {};
+    const healthEntries = [
+      ["Memory Schema / Time", `v${snap.schema} / ${snap.duration_ms} ms`, false],
+      ["Memory as_of", formatDateSec(snap.as_of), false],
+      ["Bridge Schema / Time", `v${br.schema} / ${br.duration_ms} ms`, false],
+      ["Bridge as_of", formatDateSec(br.as_of), false],
+      ["Bridge quick_check", h.quick_check || "—", true],
+      ["Bridge DB Size", formatBytes(h.size_bytes), false],
+      ["WAL Present", h.wal_present ? "Ναι" : "Όχι", false],
+      ["Reservation Status", br.reservation ? br.reservation.status : "none", true],
+    ];
+    for (const c of br.cursors || []) {
+      healthEntries.push([`cursor: ${c.key}`, `${c.value} (${formatDate(c.updated_at)})`, true]);
+    }
+    renderKvChips(brHealthHost, healthEntries);
   }
 
   function renderAll() {
@@ -1622,6 +3104,8 @@
     renderOverview();
     renderBrowser();
     renderGraph();
+    renderBridgeMonitor();
+    renderBridgeTimeline();
     renderTimeline();
     renderDiagnostics();
   }
@@ -1714,6 +3198,8 @@
       btn.addEventListener("click", () => setActiveTab(btn.dataset.tab));
     }
 
+    dom["overview-open-bridge"].addEventListener("click", () => setActiveTab("bridge"));
+
     dom["refresh-btn"].addEventListener("click", () => {
       if (state.demoMode) {
         renderAll();
@@ -1731,6 +3217,8 @@
       const next = typeof forceMode === "boolean" ? forceMode : !state.demoMode;
       state.demoMode = next;
       state.selectedFactId = null;
+      state.selectedBridgeId = null;
+      state.selectedBridgeStage = null;
       state.graphSelectedNode = null;
       state.graphSelectedEdgeId = null;
       state.browserPage = 1;
@@ -1750,6 +3238,7 @@
     dom["demo-btn"].addEventListener("click", () => toggleDemo());
     dom["exit-demo-btn"].addEventListener("click", () => toggleDemo(false));
     dom["graph-try-demo"].addEventListener("click", () => toggleDemo(true));
+    dom["bridge-try-demo"].addEventListener("click", () => toggleDemo(true));
 
     // Browser filters
     dom["browser-search"].addEventListener("input", () => {
@@ -1758,13 +3247,9 @@
       renderBrowser();
     });
     for (const [id, key] of [
-      ["browser-status", "status"],
-      ["browser-type", "type"],
-      ["browser-entity", "entity"],
-      ["browser-domain", "domain"],
-      ["browser-origin", "origin"],
-      ["browser-verification", "verification"],
-      ["browser-sort", "sort"],
+      ["browser-status", "status"], ["browser-type", "type"], ["browser-entity", "entity"],
+      ["browser-domain", "domain"], ["browser-origin", "origin"],
+      ["browser-verification", "verification"], ["browser-sort", "sort"],
     ]) {
       dom[id].addEventListener("change", () => {
         state.browserFilters[key] = dom[id].value;
@@ -1792,6 +3277,52 @@
     dom["browser-next"].addEventListener("click", () => {
       state.browserPage += 1;
       renderBrowser();
+    });
+
+    // Bridge Monitor filters
+    dom["bridge-search"].addEventListener("input", () => {
+      state.bridgeFilters.search = dom["bridge-search"].value;
+      renderBridgeMonitor();
+    });
+    for (const [id, key] of [
+      ["bridge-status-filter", "status"], ["bridge-trigger-filter", "trigger"],
+      ["bridge-delivery-filter", "delivery"], ["bridge-source-filter", "source"],
+    ]) {
+      dom[id].addEventListener("change", () => {
+        state.bridgeFilters[key] = dom[id].value;
+        renderBridgeMonitor();
+      });
+    }
+    dom["bridge-reset"].addEventListener("click", () => {
+      state.bridgeFilters = { search: "", status: "all", trigger: "all", delivery: "all", source: "all" };
+      dom["bridge-search"].value = "";
+      dom["bridge-status-filter"].value = "all";
+      dom["bridge-delivery-filter"].value = "all";
+      dom["bridge-source-filter"].value = "all";
+      renderBridgeMonitor();
+    });
+
+    // Bridge Timeline filters
+    dom["bt-search"].addEventListener("input", () => {
+      state.btFilters.search = dom["bt-search"].value;
+      renderBridgeTimeline();
+    });
+    for (const [id, key] of [
+      ["bt-category", "category"], ["bt-type", "type"], ["bt-case", "caseId"],
+      ["bt-severity", "severity"], ["bt-sort", "sort"],
+    ]) {
+      dom[id].addEventListener("change", () => {
+        state.btFilters[key] = dom[id].value;
+        renderBridgeTimeline();
+      });
+    }
+    dom["bt-reset"].addEventListener("click", () => {
+      state.btFilters = { search: "", category: "all", type: "all", caseId: "all", severity: "all", sort: "desc" };
+      dom["bt-search"].value = "";
+      dom["bt-category"].value = "all";
+      dom["bt-severity"].value = "all";
+      dom["bt-sort"].value = "desc";
+      renderBridgeTimeline();
     });
 
     // Graph controls
@@ -1827,17 +3358,11 @@
       }
       state.graphPanActive = true;
       state.graphPanMoved = false;
-      state.graphPanOrigin = {
-        x: ev.clientX,
-        y: ev.clientY,
-        tx: state.graphTransform.x,
-        ty: state.graphTransform.y,
-      };
+      state.graphPanOrigin = { x: ev.clientX, y: ev.clientY, tx: state.graphTransform.x, ty: state.graphTransform.y };
       if (typeof svg.setPointerCapture === "function") {
         svg.setPointerCapture(ev.pointerId);
       }
     });
-
     svg.addEventListener("pointermove", (ev) => {
       if (!state.graphPanActive) {
         return;
@@ -1854,7 +3379,6 @@
       state.graphTransform.y = state.graphPanOrigin.ty + dy * scaleY;
       applyGraphTransform();
     });
-
     function endPan(ev) {
       if (state.graphPanActive && !state.graphPanMoved) {
         state.graphSelectedNode = null;
@@ -1870,45 +3394,30 @@
         }
       }
     }
-
     svg.addEventListener("pointerup", endPan);
-    svg.addEventListener("pointercancel", () => {
-      state.graphPanActive = false;
-    });
-
+    svg.addEventListener("pointercancel", () => { state.graphPanActive = false; });
     svg.addEventListener("keydown", (ev) => {
       if (ev.target !== svg) {
         return;
       }
       if (ev.key === "+" || ev.key === "=") {
-        ev.preventDefault();
-        zoomAroundCenter(1.2);
+        ev.preventDefault(); zoomAroundCenter(1.2);
       } else if (ev.key === "-") {
-        ev.preventDefault();
-        zoomAroundCenter(1 / 1.2);
+        ev.preventDefault(); zoomAroundCenter(1 / 1.2);
       } else if (ev.key === "0") {
-        ev.preventDefault();
-        resetGraphView();
+        ev.preventDefault(); resetGraphView();
       } else if (ev.key === "ArrowLeft") {
-        ev.preventDefault();
-        state.graphTransform.x += 30;
-        applyGraphTransform();
+        ev.preventDefault(); state.graphTransform.x += 30; applyGraphTransform();
       } else if (ev.key === "ArrowRight") {
-        ev.preventDefault();
-        state.graphTransform.x -= 30;
-        applyGraphTransform();
+        ev.preventDefault(); state.graphTransform.x -= 30; applyGraphTransform();
       } else if (ev.key === "ArrowUp") {
-        ev.preventDefault();
-        state.graphTransform.y += 30;
-        applyGraphTransform();
+        ev.preventDefault(); state.graphTransform.y += 30; applyGraphTransform();
       } else if (ev.key === "ArrowDown") {
-        ev.preventDefault();
-        state.graphTransform.y -= 30;
-        applyGraphTransform();
+        ev.preventDefault(); state.graphTransform.y -= 30; applyGraphTransform();
       }
     });
 
-    // Timeline filters
+    // Memory Timeline filters
     dom["timeline-search"].addEventListener("input", () => {
       state.timelineFilters.search = dom["timeline-search"].value;
       renderTimeline();
