@@ -18,8 +18,8 @@ import bridge_reader  # noqa: E402
 import server  # noqa: E402
 
 AUTHZ_CANDIDATES = (
-    Path.home() / "AppData" / "Local" / "hermes" / "plugins" / "astakos-memory" / "authz.py",
     Path(os.environ.get("ASTAKOS_MEMORY_REPO", str(ROOT.parent / "astakos-memory"))) / "astakos_memory" / "authz.py",
+    Path.home() / "AppData" / "Local" / "hermes" / "plugins" / "astakos-memory" / "authz.py",
 )
 SOURCE_AUTHZ = next((p for p in AUTHZ_CANDIDATES if p.is_file()), None)
 

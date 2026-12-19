@@ -20,6 +20,7 @@ import server  # noqa: E402
 
 MEMORY_REPO = Path(os.environ.get("ASTAKOS_MEMORY_REPO", str(ROOT.parent / "astakos-memory")))
 AUTHZ_PATH = MEMORY_REPO / "astakos_memory" / "authz.py"
+sys.path.insert(0, str(MEMORY_REPO))
 
 
 def _seed_trace_db(db_path: Path, rows: list[dict], *, schema_version: str = "2", authorized: bool = True) -> None:
