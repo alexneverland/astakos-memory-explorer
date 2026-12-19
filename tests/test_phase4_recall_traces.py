@@ -266,13 +266,14 @@ class Phase4RecallTraceExplorerTests(unittest.TestCase):
         self.assertTrue(sess_trace["redacted_only"])
         self.assertEqual(sess_trace["selected_count"], 0)
 
-        # Quality dashboard exact math (rt-session-only is redacted, NOT a genuine zero-result)
+        # Quality dashboard exact math (zero-result recalls are untracked rather than reported as 0%)
         qd = snap["quality_dashboard"]
         self.assertEqual(qd["sample_size"], 2)
         self.assertEqual(qd["redacted_selection_count"], 1)
-        self.assertEqual(qd["zero_result_count"], 0)
-        self.assertEqual(qd["zero_result_denominator"], 1)
-        self.assertEqual(qd["zero_result_rate"], 0.0)
+        self.assertEqual(qd["zero_result_tracking"], "untracked_non_empty_only")
+        self.assertIsNone(qd["zero_result_count"])
+        self.assertIsNone(qd["zero_result_denominator"])
+        self.assertIsNone(qd["zero_result_rate"])
         self.assertEqual(qd["latency_ms"]["median"], 15.0)
         self.assertEqual(qd["latency_ms"]["p95"], 19.5)
         self.assertIn("δεν αποτελούν απόδειξη", qd["accuracy_disclaimer"])
@@ -404,9 +405,10 @@ class Phase4RecallTraceExplorerTests(unittest.TestCase):
         qd = snap["quality_dashboard"]
         self.assertEqual(qd["sample_size"], 3)
         self.assertEqual(qd["redacted_selection_count"], 1)
-        self.assertEqual(qd["zero_result_count"], 1)
-        self.assertEqual(qd["zero_result_denominator"], 2)
-        self.assertEqual(qd["zero_result_rate"], 0.5)
+        self.assertEqual(qd["zero_result_tracking"], "untracked_non_empty_only")
+        self.assertIsNone(qd["zero_result_count"])
+        self.assertIsNone(qd["zero_result_denominator"])
+        self.assertIsNone(qd["zero_result_rate"])
 
     def test_deduplicated_edges_aborted_overflow_and_rescued_rejections_in_quality_dashboard(self) -> None:
         home, prof = self._setup_home()
@@ -645,6 +647,46 @@ class Phase4RecallTraceExplorerTests(unittest.TestCase):
         self.assertEqual(by_rel["r-vortex"]["target_fact_id"], "f-cedar")
         self.assertFalse(by_rel["r-nimbus"]["selected"])
         self.assertEqual(by_rel["r-nimbus"]["subject_name"], "Nimbus")
+
+    def test_codex2_zero_result_metrics_honestly_untracked_not_zero_percent(self) -> None:
+        home, prof = self._setup_home()
+        db = home / "astakos_memory" / "astakos_memory.db"
+        mem_snap = {
+            "facts": [
+                {"id": "f-live", "entity": "Alpha", "memory_type": "fact", "applicable_channel": "", "effective_status": "active", "content": "Live fact."}
+            ],
+            "relations": [],
+            "historical_relations": [],
+        }
+        _seed_trace_db(
+            db,
+            [
+                {
+                    "trace_id": "rt-live", "ts_utc": "2026-12-18T10:00:00+00:00",
+                    "profile_id": prof, "owner_user_id": "owner1", "authorized_channel": "desktop",
+                    "candidates": [{"fact_id": "f-live", "rank": 1, "score": 0.8, "dense_score": 0.8, "fts_rank": 0, "exact_id_hits": 0}],
+                    "selected_fact_ids": ["f-live"], "context_inclusion": "prefetch_injected", "total_latency_ms": 10.0,
+                },
+                {
+                    "trace_id": "rt-redacted", "ts_utc": "2026-12-18T10:02:00+00:00",
+                    "profile_id": prof, "owner_user_id": "owner1", "authorized_channel": "desktop",
+                    "candidates": [{"fact_id": "f-gone", "rank": 1, "score": 0.8, "dense_score": 0.8, "fts_rank": 0, "exact_id_hits": 0}],
+                    "selected_fact_ids": ["f-gone"], "context_inclusion": "prefetch_injected", "total_latency_ms": 12.0,
+                },
+            ],
+        )
+        snap = recall_trace_reader.recall_traces_snapshot(
+            home, mem_snap, self._ctx(prof), verified_channels={"desktop", "telegram"}
+        )
+        qd = snap["quality_dashboard"]
+        self.assertEqual(qd["zero_result_tracking"], "untracked_non_empty_only")
+        self.assertIsNone(qd["zero_result_count"])
+        self.assertIsNone(qd["zero_result_denominator"])
+        self.assertIsNone(qd["zero_result_rate"])
+        self.assertEqual(qd["redacted_selection_count"], 1)
+        summary = recall_trace_reader.safe_check_summary(snap)
+        self.assertEqual(summary["zero_result_tracking"], "untracked_non_empty_only")
+        self.assertIsNone(summary["zero_result_count"])
 
 
 if __name__ == "__main__":

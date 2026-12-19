@@ -697,47 +697,24 @@
             redacted_only: false,
             payload_bytes: 1290,
           },
-          {
-            trace_id: "rt_demo_zero_03",
-            ts_utc: "2026-12-17T09:15:00+00:00",
-            ts_athens: "2026-12-17T11:15:00+02:00",
-            date_athens: "2026-12-17",
-            authorized_channel: "desktop",
-            entry_point: "astakos_recall",
-            scoring_version: "hybrid_v1",
-            strategies: ["dense", "fts5", "hybrid"],
-            candidates: [],
-            rejections: [
-              { fact_id: "", reason_code: "bounded_no_paths", stage: "bounded_1hop", entity: "", content_preview: "" },
-            ],
-            traversed_edges: [],
-            selected_facts: [],
-            selected_count: 0,
-            hop_1_count: 0,
-            hop_2_count: 0,
-            max_hop: 0,
-            context_inclusion: "empty",
-            stage_timings_ms: { query_prep_ms: 9.8, dense_fts_ms: 3.4, structured_expand_ms: null, gate_select_ms: null, bounded_expand_ms: null, format_ms: null },
-            total_latency_ms: 13.5,
-            redacted_items_count: 0,
-            redacted_only: false,
-            payload_bytes: 410,
-          },
         ],
         quality_dashboard: {
-          sample_size: 3,
-          observation_period: { first_ts: "2026-12-17T11:15:00+02:00", last_ts: "2026-12-18T19:10:12+02:00", span_hours: 31.92 },
-          recall_frequency_per_day: 2.26,
-          zero_result_count: 1,
-          zero_result_rate: 0.3333,
+          sample_size: 2,
+          observation_period: { first_ts: "2026-12-18T16:40:00+02:00", last_ts: "2026-12-18T19:10:12+02:00", span_hours: 2.5 },
+          recall_frequency_per_day: 19.2,
+          zero_result_tracking: "untracked_non_empty_only",
+          zero_result_count: null,
+          zero_result_denominator: null,
+          zero_result_rate: null,
+          redacted_selection_count: 0,
           candidate_to_selection: { total_candidates: 3, total_selected: 3, ratio: 1.0 },
-          strategy_distribution: { dense: 3, fts5: 3, hybrid: 3, greeklish_norm: 1, bounded_2hop: 1, structured_1hop: 1 },
+          strategy_distribution: { dense: 2, fts5: 2, hybrid: 2, greeklish_norm: 1, bounded_2hop: 1, structured_1hop: 1 },
           hop_usage: { traces_with_1hop: 2, traces_with_2hop: 1, total_1hop_edges: 2, total_2hop_edges: 1 },
-          latency_ms: { median: 18.2, p95: 25.94, min: 13.5, max: 26.8 },
-          filtering_reasons: { precision: 1, below_confidence_floor: 1, bounded_no_paths: 1 },
-          relationship_outcomes: { traces_with_traversal: 2, traces_with_selected_edges: 2, total_traversed_edges: 3, total_selected_edges: 3 },
+          latency_ms: { median: 22.5, p95: 26.37, min: 18.2, max: 26.8 },
+          filtering_reasons: { precision: 1, below_confidence_floor: 1 },
+          relationship_outcomes: { traces_with_traversal: 2, traces_with_selected_edges: 2, traces_with_aborted_overflow: 0, total_traversed_edges: 3, total_selected_edges: 3, total_unselected_edges: 0 },
           traces_with_redactions: 1,
-          accuracy_disclaimer: "Η συχνότητα ανάκλησης, η καθυστέρηση και ο λόγος επιλογής δεν αποτελούν απόδειξη πραγματικής ορθότητας ή εσωτερικής χρήσης από το LLM.",
+          accuracy_disclaimer: "Η συχνότητα ανάκλησης, η καθυστέρηση και ο λόγος επιλογής δεν αποτελούν απόδειξη πραγματικής ορθότητας ή εσωτερικής χρήσης από το LLM. Οι ανακλήσεις με μηδενικά αποτελέσματα δεν αποθηκεύονται, οπότε ο ρυθμός μηδενικών αποτελεσμάτων δεν μετράται.",
         },
       },
       bridge: {
@@ -4047,7 +4024,6 @@
       const sel = Number(t.selected_count ?? 0);
       const isRedacted = Boolean(t.selection_redacted) || (sel === 0 && !t.context_inclusion);
       if (f.result === "with_selected" && sel <= 0) return false;
-      if (f.result === "zero_result" && !(sel === 0 && t.context_inclusion === "empty" && !isRedacted)) return false;
       if (f.result === "redacted_selection" && !isRedacted) return false;
       return true;
     });
@@ -4308,13 +4284,12 @@
     const lat = qd.latency_ms || {};
     const c2s = qd.candidate_to_selection || {};
     const hops = qd.hop_usage || {};
-    const zDenom = qd.zero_result_denominator ?? qd.sample_size ?? 0;
     const redSel = qd.redacted_selection_count ?? 0;
-    const zLabel = `${qd.zero_result_count ?? 0}/${zDenom}${qd.zero_result_rate !== null && qd.zero_result_rate !== undefined ? ` (${Math.round(qd.zero_result_rate * 100)}%)` : ""}${redSel > 0 ? ` · ${redSel} αποκρ.` : ""}`;
+    const zLabel = `Μη καταγ. · ${redSel} αποκρ.`;
     const kpiItems = [
       ["Σύνολο Ιχνών", String(qd.sample_size ?? 0) + (rt.truncated ? "+" : ""), "kpi-accent"],
       ["Συχνότητα / ημέρα", qd.recall_frequency_per_day !== null && qd.recall_frequency_per_day !== undefined ? String(qd.recall_frequency_per_day) : "—", "kpi-accent"],
-      ["Γνήσια μηδενικά (παρονομαστής)", zLabel, (qd.zero_result_count || 0) > 0 ? "kpi-expired" : "kpi-active"],
+      ["0-αποτ. / Αποκρυμμένα", zLabel, redSel > 0 ? "kpi-expired" : "kpi-archived"],
       ["Λόγος επιλογής", `${c2s.total_selected ?? 0}/${c2s.total_candidates ?? 0}${c2s.ratio !== null && c2s.ratio !== undefined ? ` (${c2s.ratio})` : ""}`, "kpi-future"],
       ["Διάμεσος / p95 ms", `${lat.median ?? "—"} / ${lat.p95 ?? "—"}`, "kpi-future"],
       ["Χρήση 1-hop / 2-hop", `${hops.traces_with_1hop ?? 0} / ${hops.traces_with_2hop ?? 0}`, "kpi-active"],

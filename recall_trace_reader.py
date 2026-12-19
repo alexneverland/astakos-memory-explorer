@@ -39,7 +39,9 @@ SCORE_DEFINITIONS: dict[str, str] = {
 
 ACCURACY_DISCLAIMER = (
     "Η συχνότητα ανάκλησης, η καθυστέρηση και ο λόγος επιλογής δεν αποτελούν απόδειξη "
-    "πραγματικής ορθότητας ή εσωτερικής χρήσης από το LLM."
+    "πραγματικής ορθότητας ή εσωτερικής χρήσης από το LLM. "
+    "Οι ανακλήσεις με μηδενικά αποτελέσματα δεν αποθηκεύονται (για αποφυγή επιπλέον εγγραφών DB), "
+    "οπότε ο ρυθμός μηδενικών αποτελεσμάτων δεν μετράται."
 )
 
 
@@ -203,8 +205,9 @@ def _compute_quality_dashboard(traces: list[dict[str, Any]]) -> dict[str, Any]:
             "sample_size": 0,
             "observation_period": None,
             "recall_frequency_per_day": None,
-            "zero_result_count": 0,
-            "zero_result_denominator": 0,
+            "zero_result_tracking": "untracked_non_empty_only",
+            "zero_result_count": None,
+            "zero_result_denominator": None,
             "zero_result_rate": None,
             "redacted_selection_count": 0,
             "candidate_to_selection": {
@@ -261,13 +264,8 @@ def _compute_quality_dashboard(traces: list[dict[str, Any]]) -> dict[str, Any]:
         1 for t in traces
         if t.get("selection_redacted") or (int(t.get("selected_count") or 0) == 0 and t.get("context_inclusion") is None)
     )
-    zero_count = sum(
-        1 for t in traces
-        if int(t.get("selected_count") or 0) == 0
-        and t.get("context_inclusion") == "empty"
-        and not t.get("selection_redacted")
-    )
-    zero_denom = max(0, sample_size - redacted_sel_count)
+    # Zero-result recalls are intentionally omitted from persistence (no extra write tx on empty reads),
+    # so report zero-result stats as untracked (None) rather than misleadingly reporting 0 / 0%.
 
     total_cands = sum(len(t.get("candidates") or []) for t in traces)
     total_sel = sum(int(t.get("selected_count") or 0) for t in traces)
@@ -323,9 +321,10 @@ def _compute_quality_dashboard(traces: list[dict[str, Any]]) -> dict[str, Any]:
         "sample_size": sample_size,
         "observation_period": obs_period,
         "recall_frequency_per_day": freq_per_day,
-        "zero_result_count": zero_count,
-        "zero_result_denominator": zero_denom,
-        "zero_result_rate": round(zero_count / zero_denom, 4) if zero_denom > 0 else None,
+        "zero_result_tracking": "untracked_non_empty_only",
+        "zero_result_count": None,
+        "zero_result_denominator": None,
+        "zero_result_rate": None,
         "redacted_selection_count": redacted_sel_count,
         "candidate_to_selection": {
             "total_candidates": total_cands,
@@ -774,8 +773,9 @@ def safe_check_summary(trace_snap: dict[str, Any]) -> dict[str, Any]:
         "truncated": bool(trace_snap.get("truncated")),
         "excluded_traces_count": trace_snap.get("excluded_traces_count", 0),
         "redacted_items_total": trace_snap.get("redacted_items_total", 0),
-        "zero_result_count": qd.get("zero_result_count", 0),
-        "zero_result_denominator": qd.get("zero_result_denominator", 0),
+        "zero_result_tracking": qd.get("zero_result_tracking", "untracked_non_empty_only"),
+        "zero_result_count": None,
+        "zero_result_denominator": None,
         "redacted_selection_count": qd.get("redacted_selection_count", 0),
         "median_latency_ms": lat.get("median"),
         "p95_latency_ms": lat.get("p95"),
