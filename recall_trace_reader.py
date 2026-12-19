@@ -1,0 +1,578 @@
+"""Astakos Memory Explorer — strictly read-only recall trace reader (schema v1)."""
+from __future__ import annotations
+
+from collections import Counter
+from datetime import datetime, timezone
+import json
+import math
+from pathlib import Path
+import sqlite3
+import time
+from typing import Any
+
+import bridge_reader
+
+SUPPORTED_TRACE_SCHEMA = "1"
+TRACE_LIMIT = 500
+RETENTION_CAP = 500
+
+SCORE_DEFINITIONS: dict[str, str] = {
+    "score": (
+        "Υβριδική σύνθετη βαθμολογία ανάκτησης (dense_score * 0.72 + min(0.20, rrf * 6.0) "
+        "+ importance * 0.05 + exact_id/Greeklish boost). Δεν αποτελεί ποσοστό βεβαιότητας."
+    ),
+    "dense_score": (
+        "Ακατέργαστη ομοιότητα συνημιτόνου (cosine similarity) μεταξύ query embedding και fact embedding "
+        "(multilingual MPNet ONNX). Δεν κανονικοποιείται μεταξύ ερωτημάτων."
+    ),
+    "fts_rank": (
+        "Θέση κατάταξης BM25 από το FTS5 (0-based, εντός των πρώτων 40 λεξικών αποτελεσμάτων· "
+        "null όταν δεν υπήρξε λεξική αντιστοίχιση)."
+    ),
+    "exact_id_hits": (
+        "Πλήθος αυστηρών αναγνωριστικών κωδικών του ερωτήματος που βρέθηκαν αυτούσια στη μνήμη."
+    ),
+}
+
+ACCURACY_DISCLAIMER = (
+    "Η συχνότητα ανάκλησης, η καθυστέρηση και ο λόγος επιλογής δεν αποτελούν απόδειξη "
+    "πραγματικής ορθότητας ή εσωτερικής χρήσης από το LLM."
+)
+
+
+def _read_tracing_config_flag(home: Path) -> bool | None:
+    cfg_path = Path(home) / "astakos_memory" / "config.json"
+    if not cfg_path.is_file():
+        return None
+    try:
+        data = json.loads(cfg_path.read_text(encoding="utf-8-sig"))
+    except Exception:
+        return None
+    if not isinstance(data, dict) or "recall_tracing_enabled" not in data:
+        return False
+    return data.get("recall_tracing_enabled") is True
+
+
+def _percentile(sorted_vals: list[float], p: float) -> float | None:
+    if not sorted_vals:
+        return None
+    if len(sorted_vals) == 1:
+        return round(sorted_vals[0], 3)
+    idx = (len(sorted_vals) - 1) * p
+    lo = math.floor(idx)
+    hi = math.ceil(idx)
+    if lo == hi:
+        return round(sorted_vals[lo], 3)
+    frac = idx - lo
+    return round(sorted_vals[lo] * (1.0 - frac) + sorted_vals[hi] * frac, 3)
+
+
+def _safe_json_list(raw: Any) -> list[Any] | None:
+    if not isinstance(raw, str):
+        return None
+    try:
+        parsed = json.loads(raw)
+    except Exception:
+        return None
+    return parsed if isinstance(parsed, list) else None
+
+
+def _safe_json_dict(raw: Any) -> dict[str, Any] | None:
+    if not isinstance(raw, str):
+        return None
+    try:
+        parsed = json.loads(raw)
+    except Exception:
+        return None
+    return parsed if isinstance(parsed, dict) else None
+
+
+def _preview(text: Any, max_len: int = 120) -> str:
+    s = str(text or "").strip()
+    if len(s) <= max_len:
+        return s
+    return s[: max_len - 1] + "…"
+
+
+def _unavailable(
+    reason: str,
+    *,
+    cfg_flag: bool | None,
+    db_present: bool,
+    start: float,
+    db_size_bytes: int | None = None,
+    schema_version: str | None = None,
+) -> dict[str, Any]:
+    return {
+        "status": "unavailable",
+        "reason": reason,
+        "tracing_enabled_in_config": cfg_flag,
+        "db_present": db_present,
+        "schema_version": schema_version,
+        "score_definitions": dict(SCORE_DEFINITIONS),
+        "traces": [],
+        "quality_dashboard": None,
+        "excluded_traces_count": 0,
+        "redacted_items_total": 0,
+        "retention_cap": RETENTION_CAP,
+        "db_size_bytes": db_size_bytes,
+        "duration_ms": round((time.perf_counter() - start) * 1000, 1),
+    }
+
+
+def _compute_quality_dashboard(traces: list[dict[str, Any]]) -> dict[str, Any]:
+    sample_size = len(traces)
+    if sample_size == 0:
+        return {
+            "sample_size": 0,
+            "observation_period": None,
+            "recall_frequency_per_day": None,
+            "zero_result_count": 0,
+            "zero_result_rate": None,
+            "candidate_to_selection": {
+                "total_candidates": 0,
+                "total_selected": 0,
+                "ratio": None,
+            },
+            "strategy_distribution": {},
+            "hop_usage": {
+                "traces_with_1hop": 0,
+                "traces_with_2hop": 0,
+                "total_1hop_edges": 0,
+                "total_2hop_edges": 0,
+            },
+            "latency_ms": {
+                "median": None,
+                "p95": None,
+                "min": None,
+                "max": None,
+            },
+            "filtering_reasons": {},
+            "relationship_outcomes": {
+                "traces_with_traversal": 0,
+                "traces_with_selected_edges": 0,
+                "total_traversed_edges": 0,
+                "total_selected_edges": 0,
+            },
+            "traces_with_redactions": 0,
+            "accuracy_disclaimer": ACCURACY_DISCLAIMER,
+        }
+
+    latencies = sorted(float(t["total_latency_ms"]) for t in traces if t.get("total_latency_ms") is not None)
+    parsed_dts = [
+        bridge_reader.parse_instant(t.get("ts_utc"))
+        for t in traces
+    ]
+    valid_dts = sorted(dt for dt in parsed_dts if dt is not None)
+
+    obs_period: dict[str, Any] | None = None
+    freq_per_day: float | None = None
+    if valid_dts:
+        first_dt = valid_dts[0]
+        last_dt = valid_dts[-1]
+        span_hours = (last_dt - first_dt).total_seconds() / 3600.0
+        obs_period = {
+            "first_ts": bridge_reader.to_athens_iso(first_dt.isoformat()),
+            "last_ts": bridge_reader.to_athens_iso(last_dt.isoformat()),
+            "span_hours": round(span_hours, 2),
+        }
+        if sample_size >= 2 and span_hours >= (1.0 / 60.0):
+            freq_per_day = round(sample_size / (span_hours / 24.0), 2)
+
+    zero_count = sum(1 for t in traces if int(t.get("selected_count") or 0) == 0)
+    total_cands = sum(len(t.get("candidates") or []) for t in traces)
+    total_sel = sum(int(t.get("selected_count") or 0) for t in traces)
+
+    strategies: Counter[str] = Counter()
+    reasons: Counter[str] = Counter()
+    t_1hop = 0
+    t_2hop = 0
+    tot_1hop_edges = 0
+    tot_2hop_edges = 0
+    t_trav = 0
+    t_sel_edges = 0
+    tot_edges = 0
+    tot_sel_edges = 0
+    t_redacted = 0
+
+    for t in traces:
+        for s in t.get("strategies") or []:
+            strategies[str(s)] += 1
+        for rej in t.get("rejections") or []:
+            reasons[str(rej.get("reason_code") or "filtered")] += 1
+        h1 = int(t.get("hop_1_count") or 0)
+        h2 = int(t.get("hop_2_count") or 0)
+        edges = t.get("traversed_edges") or []
+        sel_e = sum(1 for e in edges if e.get("selected"))
+        if h1 > 0:
+            t_1hop += 1
+            tot_1hop_edges += h1
+        if h2 > 0:
+            t_2hop += 1
+            tot_2hop_edges += h2
+        if edges:
+            t_trav += 1
+            tot_edges += len(edges)
+        if sel_e > 0:
+            t_sel_edges += 1
+            tot_sel_edges += sel_e
+        if int(t.get("redacted_items_count") or 0) > 0:
+            t_redacted += 1
+
+    return {
+        "sample_size": sample_size,
+        "observation_period": obs_period,
+        "recall_frequency_per_day": freq_per_day,
+        "zero_result_count": zero_count,
+        "zero_result_rate": round(zero_count / sample_size, 4),
+        "candidate_to_selection": {
+            "total_candidates": total_cands,
+            "total_selected": total_sel,
+            "ratio": round(total_sel / total_cands, 4) if total_cands > 0 else None,
+        },
+        "strategy_distribution": dict(strategies.most_common()),
+        "hop_usage": {
+            "traces_with_1hop": t_1hop,
+            "traces_with_2hop": t_2hop,
+            "total_1hop_edges": tot_1hop_edges,
+            "total_2hop_edges": tot_2hop_edges,
+        },
+        "latency_ms": {
+            "median": _percentile(latencies, 0.50),
+            "p95": _percentile(latencies, 0.95),
+            "min": round(latencies[0], 3) if latencies else None,
+            "max": round(latencies[-1], 3) if latencies else None,
+        },
+        "filtering_reasons": dict(reasons.most_common(15)),
+        "relationship_outcomes": {
+            "traces_with_traversal": t_trav,
+            "traces_with_selected_edges": t_sel_edges,
+            "total_traversed_edges": tot_edges,
+            "total_selected_edges": tot_sel_edges,
+        },
+        "traces_with_redactions": t_redacted,
+        "accuracy_disclaimer": ACCURACY_DISCLAIMER,
+    }
+
+
+def recall_traces_snapshot(
+    home: Path,
+    mem_snap: dict[str, Any],
+    ctx: Any,
+    *,
+    verified_channels: frozenset[str] | set[str] | None = None,
+) -> dict[str, Any]:
+    """Read and live-reauthorize recall traces from recall_traces.db strictly read-only."""
+    start = time.perf_counter()
+    home_path = Path(home)
+    cfg_flag = _read_tracing_config_flag(home_path)
+    db_path = home_path / "astakos_memory" / "recall_traces.db"
+    if not db_path.is_file():
+        return _unavailable(
+            "recall_traces_db_missing",
+            cfg_flag=cfg_flag,
+            db_present=False,
+            start=start,
+        )
+
+    try:
+        db_size_bytes = db_path.stat().st_size
+    except OSError:
+        db_size_bytes = None
+
+    owner_id = str(getattr(ctx, "user_id", "") or "").strip()
+    profile_id = str(getattr(ctx, "profile_id", "") or "").strip()
+    if not owner_id or not profile_id:
+        return _unavailable(
+            "missing_owner_or_profile",
+            cfg_flag=cfg_flag,
+            db_present=True,
+            db_size_bytes=db_size_bytes,
+            start=start,
+        )
+
+    vchs = (
+        frozenset(str(c).strip().lower() for c in verified_channels if str(c).strip())
+        if verified_channels is not None
+        else None
+    )
+
+    conn: sqlite3.Connection | None = None
+    try:
+        uri = f"{db_path.resolve().as_uri()}?mode=ro"
+        conn = sqlite3.connect(uri, uri=True, timeout=1.0, isolation_level=None)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA query_only=ON")
+        conn.execute("PRAGMA trusted_schema=OFF")
+        conn.execute("BEGIN")
+        try:
+            meta_row = conn.execute(
+                "SELECT value FROM schema_meta WHERE key = 'schema_version'"
+            ).fetchone()
+            schema_ver = str(meta_row["value"]) if meta_row and meta_row["value"] is not None else ""
+            if schema_ver != SUPPORTED_TRACE_SCHEMA:
+                return _unavailable(
+                    "unsupported_trace_schema",
+                    cfg_flag=cfg_flag,
+                    db_present=True,
+                    db_size_bytes=db_size_bytes,
+                    schema_version=schema_ver or None,
+                    start=start,
+                )
+
+            # Query profile/owner scoped rows; also count excluded rows for honest aggregate telemetry.
+            total_profile_rows = conn.execute(
+                "SELECT COUNT(*) FROM recall_traces WHERE profile_id = ?",
+                (profile_id,),
+            ).fetchone()[0]
+            rows = conn.execute(
+                """
+                SELECT * FROM recall_traces
+                WHERE profile_id = ? AND owner_user_id = ?
+                ORDER BY seq DESC
+                LIMIT ?
+                """,
+                (profile_id, owner_id, TRACE_LIMIT),
+            ).fetchall()
+            foreign_owner_rows = max(0, int(total_profile_rows) - len(rows))
+        finally:
+            try:
+                conn.execute("ROLLBACK")
+            except Exception:
+                pass
+    except sqlite3.Error:
+        return _unavailable(
+            "recall_traces_db_unreadable",
+            cfg_flag=cfg_flag,
+            db_present=True,
+            db_size_bytes=db_size_bytes,
+            start=start,
+        )
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+    # Live re-authorization maps: mem_snap already excludes forgotten, session-only,
+    # foreign owner, other profile, and unverified channel records.
+    auth_facts: dict[str, dict[str, Any]] = {
+        str(f["id"]): f for f in (mem_snap.get("facts") or []) if f.get("id")
+    }
+    auth_rels: dict[str, dict[str, Any]] = {
+        str(r["id"]): r
+        for r in [*(mem_snap.get("relations") or []), *(mem_snap.get("historical_relations") or [])]
+        if r.get("id")
+    }
+
+    traces: list[dict[str, Any]] = []
+    excluded_channel_count = 0
+    redacted_items_total = 0
+
+    for row in rows:
+        # Defense-in-depth identity check
+        if str(row["profile_id"] or "") != profile_id or str(row["owner_user_id"] or "") != owner_id:
+            excluded_channel_count += 1
+            continue
+        auth_ch = str(row["authorized_channel"] or "").strip().lower()
+        if auth_ch and (vchs is None or auth_ch not in vchs):
+            excluded_channel_count += 1
+            continue
+
+        raw_strats = _safe_json_list(row["strategies_json"])
+        raw_cands = _safe_json_list(row["candidates_json"])
+        raw_rejs = _safe_json_list(row["rejections_json"])
+        raw_edges = _safe_json_list(row["traversed_edges_json"])
+        raw_sels = _safe_json_list(row["selected_fact_ids_json"])
+        raw_timings = _safe_json_dict(row["stage_timings_ms_json"])
+        if None in (raw_strats, raw_cands, raw_rejs, raw_edges, raw_sels, raw_timings):
+            excluded_channel_count += 1
+            continue
+
+        trace_redacted = int(row["redacted_fact_count"] or 0)
+
+        # Live fact re-authorization & enrichment
+        cands_out: list[dict[str, Any]] = []
+        sel_set_raw = {str(s) for s in raw_sels if s}
+        for c in raw_cands:
+            if not isinstance(c, dict):
+                continue
+            fid = str(c.get("fact_id") or "")
+            fact = auth_facts.get(fid)
+            if fact is None:
+                trace_redacted += 1
+                continue
+            cands_out.append({
+                "fact_id": fid,
+                "rank": c.get("rank"),
+                "score": c.get("score"),
+                "dense_score": c.get("dense_score"),
+                "fts_rank": c.get("fts_rank"),
+                "exact_id_hits": int(c.get("exact_id_hits") or 0),
+                "is_bridge": bool(c.get("is_bridge")),
+                "hop": int(c.get("hop") or 0),
+                "stage": str(c.get("stage") or "dense_fts"),
+                "selected": fid in sel_set_raw,
+                "entity": fact.get("entity") or "",
+                "memory_type": fact.get("memory_type") or "",
+                "applicable_channel": fact.get("applicable_channel") or "",
+                "effective_status": fact.get("effective_status") or "",
+                "content_preview": _preview(fact.get("content")),
+            })
+
+        sels_out: list[dict[str, Any]] = []
+        for raw_fid in raw_sels:
+            fid = str(raw_fid or "")
+            fact = auth_facts.get(fid)
+            if fact is None:
+                trace_redacted += 1
+                continue
+            sels_out.append({
+                "fact_id": fid,
+                "entity": fact.get("entity") or "",
+                "memory_type": fact.get("memory_type") or "",
+                "applicable_channel": fact.get("applicable_channel") or "",
+                "effective_status": fact.get("effective_status") or "",
+                "content_preview": _preview(fact.get("content")),
+            })
+
+        rejs_out: list[dict[str, Any]] = []
+        for r in raw_rejs:
+            if not isinstance(r, dict):
+                continue
+            fid = str(r.get("fact_id") or "")
+            if fid:
+                fact = auth_facts.get(fid)
+                if fact is None:
+                    trace_redacted += 1
+                    continue
+                rejs_out.append({
+                    "fact_id": fid,
+                    "reason_code": str(r.get("reason_code") or "filtered"),
+                    "stage": str(r.get("stage") or "gate_select"),
+                    "entity": fact.get("entity") or "",
+                    "content_preview": _preview(fact.get("content"), 90),
+                })
+            else:
+                rejs_out.append({
+                    "fact_id": "",
+                    "reason_code": str(r.get("reason_code") or "filtered"),
+                    "stage": str(r.get("stage") or "bounded"),
+                    "entity": "",
+                    "content_preview": "",
+                })
+
+        edges_out: list[dict[str, Any]] = []
+        for e in raw_edges:
+            if not isinstance(e, dict):
+                continue
+            rid = str(e.get("rel_id") or "")
+            sfid = str(e.get("source_fact_id") or "")
+            rel = auth_rels.get(rid)
+            sfact = auth_facts.get(sfid)
+            if rel is None or sfact is None:
+                trace_redacted += 1
+                continue
+            edges_out.append({
+                "rel_id": rid,
+                "source_fact_id": sfid,
+                "subject_entity_id": str(rel.get("subject_entity_id") or e.get("subject_entity_id") or ""),
+                "object_entity_id": str(rel.get("object_entity_id") or e.get("object_entity_id") or ""),
+                "subject_name": str(rel.get("subject_name") or ""),
+                "object_name": str(rel.get("object_name") or ""),
+                "predicate": str(rel.get("predicate") or e.get("predicate") or ""),
+                "polarity": str(rel.get("polarity") or "positive"),
+                "effective_status": str(rel.get("effective_status") or rel.get("status") or "active"),
+                "direction": "incoming" if e.get("direction") == "incoming" else "outgoing",
+                "hop_depth": 2 if int(e.get("hop_depth") or 1) >= 2 else 1,
+                "stage": str(e.get("stage") or "structured_1hop"),
+                "selected": bool(e.get("selected")),
+                "source_preview": _preview(sfact.get("content"), 110),
+            })
+
+        # Recompute hop counts strictly from authorized surviving edges
+        hop_1_count = sum(1 for e in edges_out if e["hop_depth"] == 1)
+        hop_2_count = sum(1 for e in edges_out if e["hop_depth"] == 2)
+        max_hop = 2 if hop_2_count > 0 else (1 if hop_1_count > 0 else 0)
+
+        redacted_items_total += trace_redacted
+        ts_utc = str(row["ts_utc"] or "")
+        ts_athens = bridge_reader.to_athens_iso(ts_utc) or ts_utc
+        date_athens = ts_athens[:10] if len(ts_athens) >= 10 else ""
+        session_scoped = bool(row["session_scoped"])
+        redacted_only = session_scoped and not sels_out and not cands_out and trace_redacted > 0
+
+        timings_clean = {
+            k: (round(float(raw_timings[k]), 3) if isinstance(raw_timings.get(k), (int, float)) else None)
+            for k in (
+                "query_prep_ms",
+                "dense_fts_ms",
+                "structured_expand_ms",
+                "gate_select_ms",
+                "bounded_expand_ms",
+                "format_ms",
+            )
+        }
+
+        ctx_inc = row["context_inclusion"]
+        if ctx_inc not in {"prefetch_injected", "tool_returned", "empty"}:
+            ctx_inc = None
+
+        traces.append({
+            "trace_id": str(row["trace_id"] or ""),
+            "ts_utc": ts_utc,
+            "ts_athens": ts_athens,
+            "date_athens": date_athens,
+            "authorized_channel": auth_ch or "channel-neutral",
+            "entry_point": str(row["entry_point"] or "prefetch"),
+            "scoring_version": str(row["scoring_version"] or "hybrid_v1"),
+            "strategies": [str(s) for s in raw_strats if isinstance(s, str)],
+            "candidates": cands_out,
+            "rejections": rejs_out,
+            "traversed_edges": edges_out,
+            "selected_facts": sels_out,
+            "selected_count": len(sels_out),
+            "hop_1_count": hop_1_count,
+            "hop_2_count": hop_2_count,
+            "max_hop": max_hop,
+            "context_inclusion": ctx_inc,
+            "stage_timings_ms": timings_clean,
+            "total_latency_ms": round(float(row["total_latency_ms"] or 0.0), 3),
+            "redacted_items_count": trace_redacted,
+            "redacted_only": redacted_only,
+            "payload_bytes": int(row["payload_bytes"] or 0),
+        })
+
+    return {
+        "status": "ok",
+        "reason": None,
+        "tracing_enabled_in_config": cfg_flag,
+        "db_present": True,
+        "schema_version": SUPPORTED_TRACE_SCHEMA,
+        "score_definitions": dict(SCORE_DEFINITIONS),
+        "traces": traces,
+        "quality_dashboard": _compute_quality_dashboard(traces),
+        "excluded_traces_count": excluded_channel_count + foreign_owner_rows,
+        "redacted_items_total": redacted_items_total,
+        "retention_cap": RETENTION_CAP,
+        "db_size_bytes": db_size_bytes,
+        "duration_ms": round((time.perf_counter() - start) * 1000, 1),
+    }
+
+
+def safe_check_summary(trace_snap: dict[str, Any]) -> dict[str, Any]:
+    qd = trace_snap.get("quality_dashboard") or {}
+    lat = qd.get("latency_ms") or {}
+    return {
+        "status": trace_snap.get("status"),
+        "reason": trace_snap.get("reason"),
+        "tracing_enabled_in_config": trace_snap.get("tracing_enabled_in_config"),
+        "db_present": trace_snap.get("db_present"),
+        "trace_count": len(trace_snap.get("traces") or []),
+        "excluded_traces_count": trace_snap.get("excluded_traces_count", 0),
+        "redacted_items_total": trace_snap.get("redacted_items_total", 0),
+        "median_latency_ms": lat.get("median"),
+        "p95_latency_ms": lat.get("p95"),
+        "db_size_bytes": trace_snap.get("db_size_bytes"),
+    }

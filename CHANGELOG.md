@@ -1,5 +1,23 @@
 # Changelog — Astakos Explorer
 
+## Phase 4 — Recall Trace Inspector & Memory Quality Dashboard (`feat/phase4-recall-trace-inspector`)
+
+### Added
+- **Read-only recall trace reader (`recall_trace_reader.py`)**: Opens `$HERMES_HOME/astakos_memory/recall_traces.db` (schema v1) strictly with `?mode=ro`, `PRAGMA query_only=ON`, `PRAGMA trusted_schema=OFF` and `BEGIN` snapshot. Returns honest `unavailable` state when missing, unreadable, or unsupported.
+- **Live re-authorization & fail-closed redaction**: Enforces owner/profile/verified-channel isolation and rechecks every `fact_id` and `rel_id` against the current authorized non-forgotten Memory snapshot. Scrubs forgotten, retired, or session-only items (including IDs, entities, predicates, and recomputed hop counts).
+- **UI tab «Ανακλήσεις Μνήμης» (`static/index.html`, `static/style.css`, `static/app.js`)**:
+  - Header status pill (`#trace-pill`) and honest opt-in unavailable banner when `recall_traces.db` is absent.
+  - **Πίνακας Ποιότητας Μνήμης (Memory Quality Dashboard)**: sample size, observation period, recall frequency/day, zero-result count/rate, candidate-to-selection ratio, median & p95 latency, 1-hop/2-hop usage, strategy distribution, filtering reasons, relationship outcomes, and explicit disclaimer that retrieval metrics do not prove factual accuracy or internal LLM usage.
+  - Multi-facet filters (channel, retrieval method, Athens date, hop count, latency bucket, selected vs zero-result).
+  - Expandable per-stage retrieval pipeline visualization (`query_prep_ms`, `dense_fts_ms`, `structured_expand_ms`, `gate_select_ms`, `bounded_expand_ms`, `format_ms`), raw score table with documented meanings (no fabricated percentages), rejection codes, and traversed edges.
+  - **Observed-path Knowledge Graph highlighting**: Clicking «Προβολή στον Γράφο (Παρατηρημένη Διαδρομή)» highlights strictly the authorized traversed edges (1-hop vs 2-hop, direction, starting entity) with a dedicated banner and Observed Trace Inspector summary, clearly separated from manual graph exploration.
+  - Isolated synthetic demo `recall_traces` (never mixed with live data).
+- **Tests (`tests/test_phase4_recall_traces.py`)**: Missing/corrupt/wrong-schema handling, owner/profile/channel isolation, forgotten & session redaction with hop recomputation, exact quality dashboard math, read-only byte guarantee, and end-to-end real `AstakosMemoryProvider` → Explorer HTTP `/api/state` verification (17/17 total suite pass).
+
+### Changed
+- `server.py`: Added `recall_traces` independent read-only snapshot in `home_snapshot()` and safe aggregate summary in `--check`.
+- `README.md`: Documented Phase 4 inspector, privacy/redaction guarantees, limitations, and rollback procedure.
+
 ## Phase 3 — Live Memory Activity & Owner-wide Visibility (`feat/phase3-live-memory-activity`)
 
 ### Added

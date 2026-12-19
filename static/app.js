@@ -117,6 +117,16 @@
     graphSelectedEdgeId: null,
     graphHighlightedPathEdgeIds: new Set(),
     graphHighlightedPathNodeIds: new Set(),
+    observedTraceId: null,
+    selectedTraceId: null,
+    recFilters: {
+      channel: "all",
+      method: "all",
+      date: "",
+      hops: "all",
+      latency: "all",
+      result: "all",
+    },
     graphTransform: { x: 0, y: 0, k: 1 },
     graphPanActive: false,
     graphPanMoved: false,
@@ -602,6 +612,133 @@
       truncated: false,
       relationships_truncated: false,
       duration_ms: 0.4,
+      recall_traces: {
+        status: "ok",
+        reason: null,
+        tracing_enabled_in_config: true,
+        db_present: true,
+        schema_version: "1",
+        retention_cap: 500,
+        db_size_bytes: 36864,
+        excluded_traces_count: 0,
+        redacted_items_total: 1,
+        score_definitions: {
+          score: "Υβριδική σύνθετη βαθμολογία (dense_score * 0.72 + min(0.20, rrf * 6.0) + importance * 0.05 + boost). Δεν είναι ποσοστό βεβαιότητας.",
+          dense_score: "Ακατέργαστη ομοιότητα συνημιτόνου MPNet ONNX.",
+          fts_rank: "Θέση κατάταξης BM25 από το FTS5 (0-based, null αν δεν ταιριάζει).",
+          exact_id_hits: "Πλήθος αυστηρών αναγνωριστικών κωδικών που βρέθηκαν αυτούσια.",
+        },
+        traces: [
+          {
+            trace_id: "rt_demo_2hop_01",
+            ts_utc: "2026-12-18T17:10:12+00:00",
+            ts_athens: "2026-12-18T19:10:12+02:00",
+            date_athens: "2026-12-18",
+            authorized_channel: "telegram",
+            entry_point: "prefetch",
+            scoring_version: "hybrid_v1",
+            strategies: ["greeklish_norm", "dense", "fts5", "hybrid", "bounded_2hop"],
+            candidates: [
+              { fact_id: "demo-f1", rank: 1, score: 0.6421, dense_score: 0.618, fts_rank: 0, exact_id_hits: 0, is_bridge: false, hop: 0, stage: "dense_fts", selected: true, entity: "Vortex", memory_type: "fact", applicable_channel: "", effective_status: "active", content_preview: "Το σύστημα Vortex φιλοξενείται στον εξυπηρετητή Atlas στην Αθήνα." },
+              { fact_id: "demo-f2", rank: 2, score: 0.4812, dense_score: 0.442, fts_rank: 1, exact_id_hits: 0, is_bridge: false, hop: 0, stage: "dense_fts", selected: true, entity: "Atlas", memory_type: "fact", applicable_channel: "", effective_status: "active", content_preview: "Atlas uses gateway Cedar for encrypted tunnel routing." },
+            ],
+            rejections: [
+              { fact_id: "demo-f4", reason_code: "precision", stage: "gate_select", entity: "Juniper", content_preview: "Juniper does not run on Elm." },
+            ],
+            traversed_edges: [
+              { rel_id: "demo-r1", source_fact_id: "demo-f1", subject_entity_id: "ent-vortex", object_entity_id: "ent-atlas", subject_name: "Vortex", object_name: "Atlas", predicate: "hosted_on", polarity: "positive", effective_status: "active", direction: "outgoing", hop_depth: 1, stage: "bounded_2hop", selected: true, source_preview: "Το σύστημα Vortex φιλοξενείται στον εξυπηρετητή Atlas στην Αθήνα." },
+              { rel_id: "demo-r2", source_fact_id: "demo-f2", subject_entity_id: "ent-atlas", object_entity_id: "ent-cedar", subject_name: "Atlas", object_name: "Cedar", predicate: "routes_via", polarity: "positive", effective_status: "active", direction: "outgoing", hop_depth: 2, stage: "bounded_2hop", selected: true, source_preview: "Atlas uses gateway Cedar for encrypted tunnel routing." },
+            ],
+            selected_facts: [
+              { fact_id: "demo-f1", entity: "Vortex", memory_type: "fact", applicable_channel: "", effective_status: "active", content_preview: "Το σύστημα Vortex φιλοξενείται στον εξυπηρετητή Atlas στην Αθήνα." },
+              { fact_id: "demo-f2", entity: "Atlas", memory_type: "fact", applicable_channel: "", effective_status: "active", content_preview: "Atlas uses gateway Cedar for encrypted tunnel routing." },
+            ],
+            selected_count: 2,
+            hop_1_count: 1,
+            hop_2_count: 1,
+            max_hop: 2,
+            context_inclusion: "prefetch_injected",
+            stage_timings_ms: { query_prep_ms: 14.2, dense_fts_ms: 5.8, structured_expand_ms: 1.9, gate_select_ms: 0.7, bounded_expand_ms: 3.1, format_ms: 0.4 },
+            total_latency_ms: 26.8,
+            redacted_items_count: 0,
+            redacted_only: false,
+            payload_bytes: 1840,
+          },
+          {
+            trace_id: "rt_demo_1hop_02",
+            ts_utc: "2026-12-18T14:40:00+00:00",
+            ts_athens: "2026-12-18T16:40:00+02:00",
+            date_athens: "2026-12-18",
+            authorized_channel: "desktop",
+            entry_point: "prefetch",
+            scoring_version: "hybrid_v1",
+            strategies: ["dense", "fts5", "hybrid", "structured_1hop"],
+            candidates: [
+              { fact_id: "demo-f5", rank: 1, score: 0.715, dense_score: 0.692, fts_rank: 0, exact_id_hits: 0, is_bridge: false, hop: 0, stage: "dense_fts", selected: true, entity: "Nimbus", memory_type: "fact", applicable_channel: "", effective_status: "active", content_preview: "Nimbus depends on Vega." },
+            ],
+            rejections: [
+              { fact_id: "demo-f3", reason_code: "below_confidence_floor", stage: "gate_select", entity: "Cedar", content_preview: "Cedar gateway certificate renewal." },
+            ],
+            traversed_edges: [
+              { rel_id: "demo-r4", source_fact_id: "demo-f5", subject_entity_id: "ent-nimbus", object_entity_id: "ent-vega", subject_name: "Nimbus", object_name: "Vega", predicate: "depends_on", polarity: "positive", effective_status: "active", direction: "outgoing", hop_depth: 1, stage: "structured_1hop", selected: true, source_preview: "Nimbus depends on Vega." },
+            ],
+            selected_facts: [
+              { fact_id: "demo-f5", entity: "Nimbus", memory_type: "fact", applicable_channel: "", effective_status: "active", content_preview: "Nimbus depends on Vega." },
+            ],
+            selected_count: 1,
+            hop_1_count: 1,
+            hop_2_count: 0,
+            max_hop: 1,
+            context_inclusion: "prefetch_injected",
+            stage_timings_ms: { query_prep_ms: 11.4, dense_fts_ms: 4.1, structured_expand_ms: 1.5, gate_select_ms: 0.6, bounded_expand_ms: null, format_ms: 0.3 },
+            total_latency_ms: 18.2,
+            redacted_items_count: 1,
+            redacted_only: false,
+            payload_bytes: 1290,
+          },
+          {
+            trace_id: "rt_demo_zero_03",
+            ts_utc: "2026-12-17T09:15:00+00:00",
+            ts_athens: "2026-12-17T11:15:00+02:00",
+            date_athens: "2026-12-17",
+            authorized_channel: "desktop",
+            entry_point: "astakos_recall",
+            scoring_version: "hybrid_v1",
+            strategies: ["dense", "fts5", "hybrid"],
+            candidates: [],
+            rejections: [
+              { fact_id: "", reason_code: "bounded_no_paths", stage: "bounded_1hop", entity: "", content_preview: "" },
+            ],
+            traversed_edges: [],
+            selected_facts: [],
+            selected_count: 0,
+            hop_1_count: 0,
+            hop_2_count: 0,
+            max_hop: 0,
+            context_inclusion: "empty",
+            stage_timings_ms: { query_prep_ms: 9.8, dense_fts_ms: 3.4, structured_expand_ms: null, gate_select_ms: null, bounded_expand_ms: null, format_ms: null },
+            total_latency_ms: 13.5,
+            redacted_items_count: 0,
+            redacted_only: false,
+            payload_bytes: 410,
+          },
+        ],
+        quality_dashboard: {
+          sample_size: 3,
+          observation_period: { first_ts: "2026-12-17T11:15:00+02:00", last_ts: "2026-12-18T19:10:12+02:00", span_hours: 31.92 },
+          recall_frequency_per_day: 2.26,
+          zero_result_count: 1,
+          zero_result_rate: 0.3333,
+          candidate_to_selection: { total_candidates: 3, total_selected: 3, ratio: 1.0 },
+          strategy_distribution: { dense: 3, fts5: 3, hybrid: 3, greeklish_norm: 1, bounded_2hop: 1, structured_1hop: 1 },
+          hop_usage: { traces_with_1hop: 2, traces_with_2hop: 1, total_1hop_edges: 2, total_2hop_edges: 1 },
+          latency_ms: { median: 18.2, p95: 25.94, min: 13.5, max: 26.8 },
+          filtering_reasons: { precision: 1, below_confidence_floor: 1, bounded_no_paths: 1 },
+          relationship_outcomes: { traces_with_traversal: 2, traces_with_selected_edges: 2, total_traversed_edges: 3, total_selected_edges: 3 },
+          traces_with_redactions: 1,
+          accuracy_disclaimer: "Η συχνότητα ανάκλησης, η καθυστέρηση και ο λόγος επιλογής δεν αποτελούν απόδειξη πραγματικής ορθότητας ή εσωτερικής χρήσης από το LLM.",
+        },
+      },
       bridge: {
         status: "ok",
         schema: 6,
@@ -1081,7 +1218,7 @@
 
   function cacheDom() {
     const ids = [
-      "mode-badge", "scope-pill", "conn-pill", "schema-pill", "bridge-pill", "refresh-meta",
+      "mode-badge", "scope-pill", "conn-pill", "schema-pill", "bridge-pill", "trace-pill", "refresh-meta",
       "activity-new-badge",
       "auto-refresh-toggle", "refresh-btn", "demo-btn",
       "demo-banner", "exit-demo-btn", "error-banner", "error-title", "error-message",
@@ -1095,6 +1232,12 @@
       "act-search", "act-source", "act-category", "act-channel", "act-recency", "act-severity",
       "act-clear-new", "act-reset", "act-count", "act-list",
       "recall-kpis", "recall-availability-body", "recall-recent-host", "recall-top-host",
+      "recalls-unavailable-card", "recalls-unavailable-text", "recalls-try-demo",
+      "recalls-quality-card", "recalls-quality-meta", "recalls-quality-kpis",
+      "recalls-quality-breakdown", "recalls-accuracy-disclaimer",
+      "rec-channel", "rec-method", "rec-date", "rec-hops", "rec-latency", "rec-result", "rec-reset",
+      "rec-count", "rec-retention-meta", "rec-list", "rec-detail",
+      "graph-observed-banner", "graph-observed-text", "graph-clear-observed",
       "browser-search", "browser-status", "browser-type", "browser-entity", "browser-domain",
       "browser-origin", "browser-channel", "browser-verification", "browser-sort", "browser-reset",
       "browser-count", "browser-prev", "browser-page-info", "browser-next",
@@ -1125,6 +1268,7 @@
     dom.tabPanels = {
       overview: document.getElementById("panel-overview"),
       activity: document.getElementById("panel-activity"),
+      recalls: document.getElementById("panel-recalls"),
       browser: document.getElementById("panel-browser"),
       graph: document.getElementById("panel-graph"),
       bridge: document.getElementById("panel-bridge"),
@@ -1151,6 +1295,8 @@
       renderGraph();
     } else if (tab === "activity") {
       renderActivitySection();
+    } else if (tab === "recalls") {
+      renderRecalls();
     } else if (tab === "bridge") {
       renderBridgeMonitor();
     } else if (tab === "bridge-timeline") {
@@ -1293,6 +1439,14 @@
       dom["bridge-pill"].textContent = br && br.status === "ok"
         ? `Bridge v${br.schema} • ${modeDisplayLabel(br)}`
         : "Bridge μη διαθέσιμο";
+      const rtSnap = snap.recall_traces || null;
+      if (dom["trace-pill"]) {
+        if (rtSnap && rtSnap.status === "ok") {
+          dom["trace-pill"].textContent = `Ίχνη: ${(rtSnap.traces || []).length}`;
+        } else {
+          dom["trace-pill"].textContent = "Ίχνη: Ανενεργό";
+        }
+      }
       const refreshedStr = state.lastRefreshedAt ? formatDate(state.lastRefreshedAt.toISOString()) : formatDate(snap.as_of);
       const staleTag = (!state.demoMode && state.staleError) ? " • ανεπίκαιρο" : "";
       const brDur = br && br.duration_ms !== undefined ? ` / Bridge ${br.duration_ms} ms` : "";
@@ -2249,6 +2403,55 @@
       state.graphSelectedNode = null;
     }
 
+    if (state.observedTraceId) {
+      const rtSnap = (state.snapshot && state.snapshot.recall_traces) || {};
+      const obsTrace = (rtSnap.traces || []).find((t) => t.trace_id === state.observedTraceId);
+      if (obsTrace) {
+        const titleRow = el("div", "detail-title-row");
+        titleRow.appendChild(el("span", "badge badge-observed", "Observed Trace"));
+        titleRow.appendChild(el("span", "pill mono", obsTrace.trace_id));
+        pane.appendChild(titleRow);
+        pane.appendChild(el("div", "muted-note", `Απεικονίζονται μόνο οι εξουσιοδοτημένες ακμές που διασχίστηκαν σε αυτή την ανάκληση (${obsTrace.authorized_channel}, ${obsTrace.total_latency_ms} ms).`));
+        const rawEdges = obsTrace.traversed_edges || [];
+        // Group duplicate traversals of the same (rel_id, hop_depth) preferring selected stage
+        const edgeDedup = new Map();
+        for (const e of rawEdges) {
+          const dk = `${e.rel_id}|${e.hop_depth}`;
+          const prev = edgeDedup.get(dk);
+          if (!prev) {
+            edgeDedup.set(dk, { edge: e, stages: [e.stage], selected: Boolean(e.selected) });
+          } else {
+            if (!prev.stages.includes(e.stage)) prev.stages.push(e.stage);
+            if (e.selected) {
+              prev.edge = e;
+              prev.selected = true;
+            }
+          }
+        }
+        const uniqueEdges = Array.from(edgeDedup.values());
+        const box = el("div", "sub-list");
+        box.appendChild(el("h3", null, `Παρατηρημένες Ακμές (${uniqueEdges.length} μοναδικές / ${rawEdges.length} διελεύσεις)`));
+        for (const item of uniqueEdges) {
+          const e = item.edge;
+          const stLabel = item.stages.join(", ");
+          const selTag = item.selected ? " · selected" : "";
+          const btn = el("button", "link-btn", `[${e.hop_depth}-hop · ${e.direction}${selTag}] ${e.subject_name} —${e.predicate}→ ${e.object_name} (${stLabel})`);
+          btn.type = "button";
+          btn.addEventListener("click", () => jumpToFact(e.source_fact_id));
+          box.appendChild(btn);
+        }
+        pane.appendChild(box);
+        const backBtn = el("button", "btn btn-small", "Επιστροφή στις Ανακλήσεις Μνήμης");
+        backBtn.type = "button";
+        backBtn.addEventListener("click", () => {
+          state.selectedTraceId = obsTrace.trace_id;
+          setActiveTab("recalls");
+        });
+        pane.appendChild(backBtn);
+        return;
+      }
+    }
+
     pane.appendChild(el("div", "empty-state", "Κάντε κλικ σε έναν κόμβο ή μια ακμή του γράφου για να δείτε εισερχόμενες/εξερχόμενες σχέσεις, διαδρομές 1-hop/2-hop και την πηγή."));
   }
 
@@ -2274,8 +2477,44 @@
     const rt = snap.recall_telemetry || {};
     const h1 = rt.recalled_1_hop === null || rt.recalled_1_hop === undefined ? "μη καταγεγραμμένο" : String(rt.recalled_1_hop);
     const h2 = rt.recalled_2_hop === null || rt.recalled_2_hop === undefined ? "μη καταγεγραμμένο" : String(rt.recalled_2_hop);
-    dom["graph-recall-note"].textContent =
-      `Πραγματικοί μετρητές agent recall: recalled_1_hop=${h1}, recalled_2_hop=${h2}. Οι συγκεκριμένες διαδρομές ανά ανάκληση ΔΕΝ αποθηκεύονται στο schema v3 — η προβολή 1-hop/2-hop είναι χειροκίνητη εξερεύνηση αποθηκευμένων σχέσεων.`;
+    const traceSnap = snap.recall_traces || {};
+    const activeObserved = state.observedTraceId
+      ? ((traceSnap.traces || []).find((t) => t.trace_id === state.observedTraceId) || null)
+      : null;
+    if (state.observedTraceId && !activeObserved) {
+      state.observedTraceId = null;
+    }
+    const observedEdgeMap = new Map();
+    const observedStartNodes = new Set();
+    const observedTargetNodes = new Set();
+    if (activeObserved) {
+      for (const te of (activeObserved.traversed_edges || [])) {
+        if (!observedEdgeMap.has(te.rel_id) || te.selected) {
+          observedEdgeMap.set(te.rel_id, te);
+        }
+        const sk = edgeNodeKey(te.subject_entity_id, te.subject_name);
+        const ok = edgeNodeKey(te.object_entity_id, te.object_name);
+        if (te.hop_depth === 1) {
+          observedStartNodes.add(sk);
+        } else {
+          observedTargetNodes.add(sk);
+        }
+        observedTargetNodes.add(ok);
+      }
+      const startNames = Array.from(new Set(
+        (activeObserved.traversed_edges || []).filter((te) => te.hop_depth === 1).map((te) => te.subject_name || te.subject_entity_id)
+      ));
+      dom["graph-observed-banner"].hidden = false;
+      dom["graph-observed-text"].textContent =
+        ` Ίχνος ${activeObserved.trace_id} · Αφετηρία: ${startNames.join(", ") || "—"} · Κατεύθυνση: outgoing · Μέγιστο βάθος: ${activeObserved.max_hop}-hop · ${observedEdgeMap.size} παρατηρημένες ακμές (όχι χειροκίνητη εξερεύνηση).`;
+      dom["graph-recall-note"].textContent =
+        `Ενεργή παρατηρημένη διαδρομή από recall_traces.db (${activeObserved.trace_id}). Υπογραμμίζονται αποκλειστικά οι εξουσιοδοτημένες σχέσεις που διασχίστηκαν σε αυτή την ανάκληση.`;
+    } else {
+      dom["graph-observed-banner"].hidden = true;
+      dom["graph-recall-note"].textContent = traceSnap.status === "ok"
+        ? `Πραγματικοί μετρητές: recalled_1_hop=${h1}, recalled_2_hop=${h2}. Επιλέξτε ένα ίχνος στην καρτέλα «Ανακλήσεις Μνήμης» για παρατηρημένη διαδρομή — οι υπόλοιπες επιλογές 1-hop/2-hop είναι χειροκίνητη εξερεύνηση.`
+        : `Πραγματικοί μετρητές agent recall: recalled_1_hop=${h1}, recalled_2_hop=${h2}. Το recall_traces.db είναι απενεργοποιημένο ή μη διαθέσιμο — η προβολή 1-hop/2-hop είναι χειροκίνητη εξερεύνηση αποθηκευμένων σχέσεων.`;
+    }
 
     const layout = computeGraphLayout(model.nodes, model.edges);
     const edgesHost = dom["graph-edges"];
@@ -2319,19 +2558,23 @@
       const cy = (sy + ey) / 2 + ux * curveOffset;
       const dPath = curveOffset === 0 ? `M ${sx.toFixed(1)} ${sy.toFixed(1)} L ${ex.toFixed(1)} ${ey.toFixed(1)}` : `M ${sx.toFixed(1)} ${sy.toFixed(1)} Q ${cx.toFixed(1)} ${cy.toFixed(1)} ${ex.toFixed(1)} ${ey.toFixed(1)}`;
       const isSelected = state.graphSelectedEdgeId === e.id;
-      const isHighlighted = state.graphHighlightedPathEdgeIds.has(e.id);
+      const isHighlighted = !activeObserved && state.graphHighlightedPathEdgeIds.has(e.id);
+      const obsEdge = observedEdgeMap.get(e.id) || null;
+      const isObsDimmed = Boolean(activeObserved && !obsEdge);
       const isHistorical = Boolean(e.effective_status && e.effective_status !== "active");
+      const obsCls = obsEdge ? (obsEdge.hop_depth >= 2 ? " edge-observed-2hop" : " edge-observed-1hop") : (isObsDimmed ? " edge-dimmed" : "");
       const g = svgEl("g", {
-        class: "graph-edge-group " + (e.polarity === "negated" ? "edge-negated" : "edge-positive") + (isHistorical ? " edge-historical" : "") + (isSelected ? " edge-selected" : "") + (isHighlighted ? " edge-highlighted" : ""),
+        class: "graph-edge-group " + (e.polarity === "negated" ? "edge-negated" : "edge-positive") + (isHistorical ? " edge-historical" : "") + (isSelected ? " edge-selected" : "") + (isHighlighted ? " edge-highlighted" : "") + obsCls,
         tabindex: "0", role: "button",
-        "aria-label": `${e.subject_name} ${e.predicate} ${e.object_name} (${e.polarity}${isHistorical ? ", " + e.effective_status : ""})`,
+        "aria-label": `${e.subject_name} ${e.predicate} ${e.object_name} (${e.polarity}${obsEdge ? ", observed " + obsEdge.hop_depth + "-hop" : ""}${isHistorical ? ", " + e.effective_status : ""})`,
       });
-      const markerRef = (isSelected || isHighlighted) ? "url(#arrow-sel)" : (e.polarity === "negated" ? "url(#arrow-neg)" : "url(#arrow-pos)");
+      const markerRef = obsEdge ? "url(#arrow-obs)" : ((isSelected || isHighlighted) ? "url(#arrow-sel)" : (e.polarity === "negated" ? "url(#arrow-neg)" : "url(#arrow-pos)"));
       g.appendChild(svgEl("path", { d: dPath, class: "graph-edge-hit" }));
       g.appendChild(svgEl("path", { d: dPath, class: "graph-edge-line", "marker-end": markerRef }));
-      const lx = (sx + 2 * cx + ex) / 4;
-      const ly = (sy + 2 * cy + ey) / 4 - 4;
-      g.appendChild(svgEl("text", { x: lx.toFixed(1), y: ly.toFixed(1), class: "graph-edge-label" }, e.polarity === "negated" ? "NOT " + e.predicate : e.predicate));
+      const lx = (sx + 2 * cx + ex) / 4 + (-uy) * (obsEdge ? 14 : 0);
+      const ly = (sy + 2 * cy + ey) / 4 + ux * (obsEdge ? 14 : 0) - 4;
+      const edgeText = (e.polarity === "negated" ? "NOT " + e.predicate : e.predicate) + (obsEdge ? ` [${obsEdge.hop_depth}-hop]` : "");
+      g.appendChild(svgEl("text", { x: lx.toFixed(1), y: ly.toFixed(1), class: "graph-edge-label" }, edgeText));
       const selectEdge = (ev) => {
         ev.stopPropagation();
         state.graphSelectedEdgeId = e.id;
@@ -2354,9 +2597,13 @@
         continue;
       }
       const isSelected = state.graphSelectedNode === node.id;
-      const isPathNode = state.graphHighlightedPathNodeIds.has(node.id);
+      const isPathNode = !activeObserved && state.graphHighlightedPathNodeIds.has(node.id);
+      const isObsStart = Boolean(activeObserved && observedStartNodes.has(node.id));
+      const isObsTarget = Boolean(activeObserved && !isObsStart && observedTargetNodes.has(node.id));
+      const isObsNodeDimmed = Boolean(activeObserved && !isObsStart && !isObsTarget);
+      const obsNodeCls = isObsStart ? " node-observed-start" : (isObsTarget ? " node-observed-target" : (isObsNodeDimmed ? " node-dimmed" : ""));
       const g = svgEl("g", {
-        class: "graph-node " + (node.connected ? "node-connected" : "node-isolated") + (isSelected ? " node-selected" : "") + (isPathNode ? " node-path" : ""),
+        class: "graph-node " + (node.connected ? "node-connected" : "node-isolated") + (isSelected ? " node-selected" : "") + (isPathNode ? " node-path" : "") + obsNodeCls,
         transform: `translate(${p.x.toFixed(1)}, ${p.y.toFixed(1)})`,
         tabindex: "0", role: "button",
         "aria-label": `Οντότητα ${node.name}, ${node.currentFacts.length} τρέχοντα γεγονότα`,
@@ -3672,10 +3919,375 @@
     renderKvChips(brHealthHost, healthEntries);
   }
 
+  // ===== PHASE 4: RECALL TRACE INSPECTOR & QUALITY DASHBOARD =====
+
+  function renderDistBars(host, title, mapping, barClass) {
+    const card = el("div", "panel-card");
+    card.appendChild(el("h3", "rec-sub-heading", title));
+    const entries = Object.entries(mapping || {});
+    if (!entries.length) {
+      card.appendChild(el("div", "muted-note", "Δεν υπάρχουν καταγεγραμμένα δεδομένα."));
+      host.appendChild(card);
+      return;
+    }
+    const maxVal = Math.max(1, ...entries.map(([, v]) => Number(v) || 0));
+    for (const [k, v] of entries) {
+      const num = Number(v) || 0;
+      const row = el("div", "rec-dist-row");
+      row.appendChild(el("span", null, k));
+      const track = el("div", "rec-dist-track");
+      const fill = el("div", "rec-dist-fill " + (barClass || ""));
+      fill.style.width = `${Math.max(4, Math.round((num / maxVal) * 100))}%`;
+      track.appendChild(fill);
+      row.appendChild(track);
+      row.appendChild(el("span", "rec-score-cell", String(num)));
+      card.appendChild(row);
+    }
+    host.appendChild(card);
+  }
+
+  function contextInclusionBadge(val) {
+    if (val === "prefetch_injected") return ["prefetch_injected", "badge badge-active rec-ctx-badge"];
+    if (val === "tool_returned") return ["tool_returned", "badge badge-info rec-ctx-badge"];
+    if (val === "empty") return ["empty", "badge badge-neutral rec-ctx-badge"];
+    return ["unavailable", "badge badge-neutral rec-ctx-badge"];
+  }
+
+  function openObservedTraceInGraph(traceId) {
+    state.observedTraceId = traceId;
+    state.graphSelectedNode = null;
+    state.graphSelectedEdgeId = null;
+    state.graphHighlightedPathEdgeIds.clear();
+    state.graphHighlightedPathNodeIds.clear();
+    state.graphFilters.hopMode = "all";
+    dom["graph-hop-mode"].value = "all";
+    setActiveTab("graph");
+  }
+
+  function filteredRecallTraces(allTraces) {
+    const f = state.recFilters;
+    return allTraces.filter((t) => {
+      if (f.channel !== "all" && t.authorized_channel !== f.channel) return false;
+      if (f.method !== "all" && !(t.strategies || []).includes(f.method)) return false;
+      if (f.date && t.date_athens !== f.date) return false;
+      if (f.hops !== "all" && String(t.max_hop ?? 0) !== f.hops) return false;
+      const lat = Number(t.total_latency_ms ?? 0);
+      if (f.latency === "lt25" && !(lat < 25)) return false;
+      if (f.latency === "25to100" && !(lat >= 25 && lat <= 100)) return false;
+      if (f.latency === "gt100" && !(lat > 100)) return false;
+      const sel = Number(t.selected_count ?? 0);
+      if (f.result === "with_selected" && sel <= 0) return false;
+      if (f.result === "zero_result" && sel > 0) return false;
+      return true;
+    });
+  }
+
+  function renderRecallDetail(trace, rtSnap) {
+    const pane = dom["rec-detail"];
+    clearNode(pane);
+    if (!trace) {
+      pane.appendChild(el("div", "empty-state", "Επιλέξτε ένα ίχνος ανάκλησης για να επιθεωρήσετε τα στάδια, τις πραγματικές βαθμολογίες, τους λόγους απόρριψης και τις διασχισμένες σχέσεις."));
+      return;
+    }
+
+    const headRow = el("div", "detail-title-row");
+    headRow.appendChild(el("span", "pill mono", trace.trace_id));
+    headRow.appendChild(el("span", "badge badge-info", trace.entry_point));
+    headRow.appendChild(el("span", "pill", trace.authorized_channel));
+    const [ctxLabel, ctxCls] = contextInclusionBadge(trace.context_inclusion);
+    headRow.appendChild(el("span", ctxCls, `context: ${ctxLabel}`));
+    if (trace.redacted_items_count > 0) {
+      headRow.appendChild(el("span", "badge badge-warn", `Αποκρύφθηκαν: ${trace.redacted_items_count}`));
+    }
+    pane.appendChild(headRow);
+
+    if (trace.redacted_only) {
+      pane.appendChild(el("div", "redacted-notice", "Αυτό το ίχνος αφορά session-scoped ή διαγραμμένες μνήμες. Δεν εκτίθενται αναγνωριστικά, περιεχόμενο ή διαδρομές."));
+    }
+
+    const kv = el("div", "kv-grid");
+    for (const [k, v] of [
+      ["Χρονική σήμανση (Αθήνα)", formatDateSec(trace.ts_athens)],
+      ["Συνολική καθυστέρηση", `${trace.total_latency_ms} ms`],
+      ["Μέθοδοι", (trace.strategies || []).join(", ") || "—"],
+      ["Αλματα (authorized)", `1-hop: ${trace.hop_1_count} · 2-hop: ${trace.hop_2_count}`],
+      ["Σύσταση scoring", trace.scoring_version || "hybrid_v1"],
+      ["Μέγεθος payload", `${trace.payload_bytes} B`],
+    ]) {
+      const item = el("div", "kv-item");
+      item.appendChild(el("div", "kv-label", k));
+      item.appendChild(el("div", "kv-val", v));
+      kv.appendChild(item);
+    }
+    pane.appendChild(kv);
+
+    pane.appendChild(el("div", "muted-note", "Σημείωση: Το prefetch_injected δείχνει ότι το μπλοκ επιστράφηκε στο context. Το tool_returned δείχνει επιστροφή από εργαλείο. Δεν παρατηρείται εσωτερική χρήση από το LLM."));
+
+    // Expandable Retrieval Pipeline
+    pane.appendChild(el("h3", "rec-sub-heading", "Διαδικασία Ανάκτησης (Pipeline Stages)"));
+    const stageMeta = [
+      ["query_prep_ms", "1. Προετοιμασία & Embedding", "Φιλτράρισμα ενεργών, Greeklish normalization, MPNet query embedding."],
+      ["dense_fts_ms", "2. Dense + FTS5 + Hybrid", "Cosine similarity, BM25 FTS5 (top 40), exact ID & RRF σύνθεση."],
+      ["structured_expand_ms", "3. Structured 1-hop Expansion", "Εξερχόμενες ενεργές θετικές σχέσεις από top anchors."],
+      ["gate_select_ms", "4. Authorization, Gates & Dedup", "Έλεγχοι πρόσβασης, καναλιού, precision, Jaccard dedup & limit."],
+      ["bounded_expand_ms", "5. Bounded 1-hop / 2-hop Fallback", "Ενιαίο snapshot traversal με αποχή σε ασάφεια ή υπερχείλιση."],
+      ["format_ms", "6. Μορφοποίηση Context", "Κατασκευή ## Astakos Memory block & ενημέρωση recall_count."],
+    ];
+    const timings = trace.stage_timings_ms || {};
+    const maxStage = Math.max(0.1, ...Object.values(timings).filter((v) => typeof v === "number"));
+    const pipeList = el("div", "pipeline-list");
+    for (const [key, label, desc] of stageMeta) {
+      const val = timings[key];
+      const executed = typeof val === "number";
+      const det = document.createElement("details");
+      det.className = "pipeline-stage " + (executed ? "stage-executed" : "stage-skipped");
+      if (executed) det.open = true;
+      const sum = document.createElement("summary");
+      sum.appendChild(el("span", null, label));
+      sum.appendChild(el("span", "rec-score-cell", executed ? `${val} ms` : "Δεν εκτελέστηκε"));
+      det.appendChild(sum);
+      if (executed) {
+        const track = el("div", "pipeline-bar-track");
+        const fill = el("div", "pipeline-bar-fill");
+        fill.style.width = `${Math.max(3, Math.round((val / maxStage) * 100))}%`;
+        track.appendChild(fill);
+        det.appendChild(track);
+      }
+      det.appendChild(el("div", "pipeline-stage-body", desc));
+      pipeList.appendChild(det);
+    }
+    pane.appendChild(pipeList);
+
+    // Traversed Relationships & Observed Graph Action
+    const edges = trace.traversed_edges || [];
+    const edgeHead = el("div", "card-header");
+    edgeHead.appendChild(el("h3", "rec-sub-heading", `Διασχισμένες Σχέσεις (${edges.length})`));
+    if (edges.length > 0) {
+      const gBtn = el("button", "btn btn-small btn-primary", "Προβολή στον Γράφο (Παρατηρημένη Διαδρομή)");
+      gBtn.type = "button";
+      gBtn.addEventListener("click", () => openObservedTraceInGraph(trace.trace_id));
+      edgeHead.appendChild(gBtn);
+    }
+    pane.appendChild(edgeHead);
+    if (!edges.length) {
+      pane.appendChild(el("div", "muted-note", "Δεν διασχίστηκαν εξουσιοδοτημένες ακμές σχέσεων σε αυτό το ίχνος."));
+    } else {
+      for (const e of edges) {
+        const ec = el("div", "rec-edge-card" + (e.selected ? " is-selected" : ""));
+        const top = el("div", "detail-title-row");
+        top.appendChild(el("span", "badge badge-observed", `${e.hop_depth}-hop · ${e.direction}`));
+        top.appendChild(el("span", "pill", e.stage));
+        if (e.selected) top.appendChild(el("span", "badge badge-active", "επιλεγμένη διαδρομή"));
+        ec.appendChild(top);
+        ec.appendChild(el("div", null, `${e.subject_name} —${e.predicate}→ ${e.object_name}`));
+        if (e.source_preview) ec.appendChild(el("div", "muted-note", e.source_preview));
+        const srcBtn = el("button", "link-btn", `Άνοιγμα υποστηρικτικής μνήμης (${e.source_fact_id})`);
+        srcBtn.type = "button";
+        srcBtn.addEventListener("click", () => jumpToFact(e.source_fact_id));
+        ec.appendChild(srcBtn);
+        pane.appendChild(ec);
+      }
+    }
+
+    // Candidates & Real Scores
+    const cands = trace.candidates || [];
+    pane.appendChild(el("h3", "rec-sub-heading", `Υποψήφιοι & Πραγματικές Βαθμολογίες (${cands.length})`));
+    if (!cands.length) {
+      pane.appendChild(el("div", "muted-note", "Κανένας εξουσιοδοτημένος υποψήφιος."));
+    } else {
+      const wrap = el("div", "rec-table-wrap");
+      const tbl = el("table", "rec-table");
+      const thead = document.createElement("thead");
+      const hr = document.createElement("tr");
+      for (const h of ["#", "Μνήμη", "score", "dense", "fts_rank", "exact_id", "Κατάσταση"]) {
+        hr.appendChild(el("th", null, h));
+      }
+      thead.appendChild(hr);
+      tbl.appendChild(thead);
+      const tbody = document.createElement("tbody");
+      for (const c of cands) {
+        const tr = document.createElement("tr");
+        tr.appendChild(el("td", "rec-score-cell", c.is_bridge ? `B${c.hop}` : String(c.rank ?? "—")));
+        const tdFact = document.createElement("td");
+        const fBtn = el("button", "link-btn", `${c.entity ? `[${c.entity}] ` : ""}${c.content_preview}`);
+        fBtn.type = "button";
+        fBtn.addEventListener("click", () => jumpToFact(c.fact_id));
+        tdFact.appendChild(fBtn);
+        tr.appendChild(tdFact);
+        tr.appendChild(el("td", "rec-score-cell", c.score === null || c.score === undefined ? "—" : String(c.score)));
+        tr.appendChild(el("td", "rec-score-cell", c.dense_score === null || c.dense_score === undefined ? "—" : String(c.dense_score)));
+        tr.appendChild(el("td", "rec-score-cell", c.fts_rank === null || c.fts_rank === undefined ? "null" : String(c.fts_rank)));
+        tr.appendChild(el("td", "rec-score-cell", String(c.exact_id_hits ?? 0)));
+        const tdSt = document.createElement("td");
+        tdSt.appendChild(el("span", c.selected ? "badge badge-active" : "badge badge-neutral", c.selected ? "επιλέχθηκε" : "υποψήφιο"));
+        tr.appendChild(tdSt);
+        tbody.appendChild(tr);
+      }
+      tbl.appendChild(tbody);
+      wrap.appendChild(tbl);
+      pane.appendChild(wrap);
+
+      const defs = (rtSnap && rtSnap.score_definitions) || {};
+      const defList = el("div", "sub-list");
+      for (const [k, d] of Object.entries(defs)) {
+        defList.appendChild(el("div", "muted-note", `${k}: ${d}`));
+      }
+      pane.appendChild(defList);
+    }
+
+    // Rejections
+    const rejs = trace.rejections || [];
+    pane.appendChild(el("h3", "rec-sub-heading", `Λόγοι Απόρριψης / Φιλτραρίσματος (${rejs.length})`));
+    if (!rejs.length) {
+      pane.appendChild(el("div", "muted-note", "Καμία καταγεγραμμένη απόρριψη."));
+    } else {
+      const rWrap = el("div", "rec-table-wrap");
+      const rTbl = el("table", "rec-table");
+      const rh = document.createElement("thead");
+      const rhr = document.createElement("tr");
+      for (const h of ["Στάδιο", "Κωδικός αιτίας", "Σχετική μνήμη"]) {
+        rhr.appendChild(el("th", null, h));
+      }
+      rh.appendChild(rhr);
+      rTbl.appendChild(rh);
+      const rb = document.createElement("tbody");
+      for (const r of rejs) {
+        const tr = document.createElement("tr");
+        tr.appendChild(el("td", "rec-score-cell", r.stage));
+        tr.appendChild(el("td", "rec-score-cell", r.reason_code));
+        const tdM = document.createElement("td");
+        if (r.fact_id) {
+          const btn = el("button", "link-btn", r.content_preview || r.fact_id);
+          btn.type = "button";
+          btn.addEventListener("click", () => jumpToFact(r.fact_id));
+          tdM.appendChild(btn);
+        } else {
+          tdM.appendChild(el("span", "muted-note", "Επίπεδο pipeline"));
+        }
+        tr.appendChild(tdM);
+        rb.appendChild(tr);
+      }
+      rTbl.appendChild(rb);
+      rWrap.appendChild(rTbl);
+      pane.appendChild(rWrap);
+    }
+  }
+
+  function renderRecalls() {
+    const snap = state.snapshot;
+    const rt = (snap && snap.recall_traces) || null;
+    const unavailCard = dom["recalls-unavailable-card"];
+    const qualityCard = dom["recalls-quality-card"];
+    const kpisHost = dom["recalls-quality-kpis"];
+    const bdHost = dom["recalls-quality-breakdown"];
+    const listHost = dom["rec-list"];
+    clearNode(kpisHost);
+    clearNode(bdHost);
+    clearNode(listHost);
+
+    if (!rt || rt.status !== "ok") {
+      unavailCard.hidden = false;
+      qualityCard.hidden = true;
+      dom["recalls-try-demo"].hidden = state.demoMode;
+      const reasonMap = {
+        recall_traces_db_missing: "Η βάση recall_traces.db δεν υπάρχει σε αυτό το προφίλ. Ενεργοποιήστε opt-in με \"recall_tracing_enabled\": true στο config.json για μελλοντική καταγραφή ιχνών.",
+        recall_traces_db_unreadable: "Η βάση recall_traces.db δεν μπόρεσε να ανοιχθεί σε read-only λειτουργία.",
+        unsupported_trace_schema: "Μη υποστηριζόμενο σχήμα recall_traces.db (αναμένεται schema v1).",
+        missing_owner_or_profile: "Λείπει η ταυτοποίηση τοπικού ιδιοκτήτη ή προφίλ.",
+      };
+      dom["recalls-unavailable-text"].textContent = reasonMap[rt ? rt.reason : "recall_traces_db_missing"] || "Μη διαθέσιμη τηλεμετρία.";
+      dom["rec-count"].textContent = "0 ίχνη ανάκλησης";
+      renderRecallDetail(null, rt);
+      return;
+    }
+
+    unavailCard.hidden = true;
+    qualityCard.hidden = false;
+    dom["rec-retention-meta"].textContent = `Όριο διατήρησης: ${rt.retention_cap || 500} ίχνη/προφίλ · Μέγεθος: ${formatBytes(rt.db_size_bytes)} · Αποκρύφθηκαν: ${rt.redacted_items_total || 0}`;
+
+    const qd = rt.quality_dashboard || {};
+    const obs = qd.observation_period;
+    const obsStr = obs
+      ? `${formatDate(obs.first_ts)} → ${formatDate(obs.last_ts)} (${obs.span_hours} ώρες)`
+      : "Χωρίς παρατηρήσεις";
+    dom["recalls-quality-meta"].textContent = `Δείγμα: ${qd.sample_size || 0} · Περίοδος: ${obsStr}`;
+    dom["recalls-accuracy-disclaimer"].textContent = qd.accuracy_disclaimer || "";
+
+    const lat = qd.latency_ms || {};
+    const c2s = qd.candidate_to_selection || {};
+    const hops = qd.hop_usage || {};
+    const kpiItems = [
+      ["Σύνολο Ιχνών", String(qd.sample_size ?? 0), "kpi-accent"],
+      ["Συχνότητα / ημέρα", qd.recall_frequency_per_day !== null && qd.recall_frequency_per_day !== undefined ? String(qd.recall_frequency_per_day) : "—", "kpi-accent"],
+      ["Μηδενικά αποτελέσματα", `${qd.zero_result_count ?? 0}${qd.zero_result_rate !== null && qd.zero_result_rate !== undefined ? ` (${Math.round(qd.zero_result_rate * 100)}%)` : ""}`, (qd.zero_result_count || 0) > 0 ? "kpi-expired" : "kpi-active"],
+      ["Λόγος επιλογής", `${c2s.total_selected ?? 0}/${c2s.total_candidates ?? 0}${c2s.ratio !== null && c2s.ratio !== undefined ? ` (${c2s.ratio})` : ""}`, "kpi-future"],
+      ["Διάμεσος / p95 ms", `${lat.median ?? "—"} / ${lat.p95 ?? "—"}`, "kpi-future"],
+      ["Χρήση 1-hop / 2-hop", `${hops.traces_with_1hop ?? 0} / ${hops.traces_with_2hop ?? 0}`, "kpi-active"],
+    ];
+    for (const [label, val, cls] of kpiItems) {
+      const card = el("div", "kpi-card " + cls);
+      card.appendChild(el("span", "kpi-label", label));
+      card.appendChild(el("span", "kpi-value", val));
+      kpisHost.appendChild(card);
+    }
+
+    renderDistBars(bdHost, "Κατανομή Στρατηγικών Ανάκτησης", qd.strategy_distribution, "fill-green");
+    renderDistBars(bdHost, "Κυριότεροι Λόγοι Φιλτραρίσματος", qd.filtering_reasons, "fill-warn");
+    const relOut = qd.relationship_outcomes || {};
+    renderDistBars(bdHost, "Αποτελέσματα Σχέσεων σε Ανακλήσεις", {
+      "traces_with_traversal": relOut.traces_with_traversal || 0,
+      "traces_with_selected_edges": relOut.traces_with_selected_edges || 0,
+      "total_traversed_edges": relOut.total_traversed_edges || 0,
+      "total_selected_edges": relOut.total_selected_edges || 0,
+    }, "");
+
+    const allTraces = rt.traces || [];
+    const chVals = Array.from(new Set(allTraces.map((t) => t.authorized_channel).filter(Boolean))).sort();
+    const mVals = Array.from(new Set(allTraces.flatMap((t) => t.strategies || []))).sort();
+    state.recFilters.channel = populateSelectOptions(dom["rec-channel"], chVals, "Όλα τα κανάλια", state.recFilters.channel);
+    state.recFilters.method = populateSelectOptions(dom["rec-method"], mVals, "Όλες οι μέθοδοι", state.recFilters.method);
+
+    const rows = filteredRecallTraces(allTraces);
+    dom["rec-count"].textContent = `${rows.length} / ${allTraces.length} ίχνη ανάκλησης`;
+    if (!rows.length) {
+      listHost.appendChild(el("div", "empty-state", "Δεν βρέθηκαν ίχνη που να ταιριάζουν στα επιλεγμένα φίλτρα."));
+      renderRecallDetail(null, rt);
+      return;
+    }
+
+    if (!state.selectedTraceId || !rows.some((r) => r.trace_id === state.selectedTraceId)) {
+      state.selectedTraceId = rows[0].trace_id;
+    }
+    for (const t of rows) {
+      const btn = el("button", "fact-row" + (t.trace_id === state.selectedTraceId ? " selected" : ""));
+      btn.type = "button";
+      btn.setAttribute("role", "option");
+      btn.setAttribute("aria-selected", t.trace_id === state.selectedTraceId ? "true" : "false");
+      const top = el("div", "fact-row-top");
+      top.appendChild(el("span", "pill mono", t.trace_id));
+      top.appendChild(el("span", "pill", t.authorized_channel));
+      if (t.max_hop > 0) top.appendChild(el("span", "badge badge-observed", `${t.max_hop}-hop`));
+      if (t.selected_count === 0) top.appendChild(el("span", "badge badge-warn", "0 επιλ."));
+      top.appendChild(el("span", "muted-note rec-score-cell", `${t.total_latency_ms} ms`));
+      btn.appendChild(top);
+      btn.appendChild(el("div", "fact-row-meta", `${formatDateSec(t.ts_athens)} · ${t.entry_point} · ${(t.strategies || []).join(", ")}`));
+      btn.appendChild(el("div", "fact-row-meta", `Υποψήφιοι: ${(t.candidates || []).length} · Επιλεγμένες: ${t.selected_count} · context: ${t.context_inclusion || "unavailable"}`));
+      btn.addEventListener("click", () => {
+        state.selectedTraceId = t.trace_id;
+        renderRecalls();
+      });
+      listHost.appendChild(btn);
+    }
+
+    const active = rows.find((r) => r.trace_id === state.selectedTraceId) || null;
+    renderRecallDetail(active, rt);
+  }
+
   function renderAll() {
     updateBannersAndHeader();
     renderOverview();
     renderActivitySection();
+    renderRecalls();
     renderBrowser();
     renderGraph();
     renderBridgeMonitor();
@@ -3819,6 +4431,8 @@
       state.graphSelectedEdgeId = null;
       state.graphHighlightedPathEdgeIds.clear();
       state.graphHighlightedPathNodeIds.clear();
+      state.observedTraceId = null;
+      state.selectedTraceId = null;
       state.browserPage = 1;
       resetGraphView();
       if (next) {
@@ -3837,6 +4451,30 @@
     dom["exit-demo-btn"].addEventListener("click", () => toggleDemo(false));
     dom["graph-try-demo"].addEventListener("click", () => toggleDemo(true));
     dom["bridge-try-demo"].addEventListener("click", () => toggleDemo(true));
+    dom["recalls-try-demo"].addEventListener("click", () => toggleDemo(true));
+    dom["graph-clear-observed"].addEventListener("click", () => {
+      state.observedTraceId = null;
+      renderGraph();
+    });
+
+    // Recall Traces filters
+    for (const [id, key] of [
+      ["rec-channel", "channel"], ["rec-method", "method"], ["rec-date", "date"],
+      ["rec-hops", "hops"], ["rec-latency", "latency"], ["rec-result", "result"],
+    ]) {
+      dom[id].addEventListener("change", () => {
+        state.recFilters[key] = dom[id].value;
+        renderRecalls();
+      });
+    }
+    dom["rec-reset"].addEventListener("click", () => {
+      state.recFilters = { channel: "all", method: "all", date: "", hops: "all", latency: "all", result: "all" };
+      dom["rec-date"].value = "";
+      dom["rec-hops"].value = "all";
+      dom["rec-latency"].value = "all";
+      dom["rec-result"].value = "all";
+      renderRecalls();
+    });
 
     // Browser filters
     dom["browser-search"].addEventListener("input", () => {
@@ -3979,6 +4617,9 @@
       renderGraph();
     });
     dom["graph-hop-mode"].addEventListener("change", () => {
+      if (dom["graph-hop-mode"].value !== "all") {
+        state.observedTraceId = null;
+      }
       state.graphFilters.hopMode = dom["graph-hop-mode"].value;
       renderGraph();
     });

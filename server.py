@@ -15,6 +15,7 @@ import time
 import webbrowser
 
 import bridge_reader
+import recall_trace_reader
 
 ROOT = Path(__file__).resolve().parent
 DEFAULT_HOME = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "hermes"
@@ -682,6 +683,12 @@ def home_snapshot(home, now=None):
         now=now or mem_snap["as_of"],
         verified_channels=scope.verified_channels,
     )
+    mem_snap["recall_traces"] = recall_trace_reader.recall_traces_snapshot(
+        home,
+        mem_snap,
+        ctx,
+        verified_channels=scope.verified_channels,
+    )
     mem_snap["live_activity"] = build_live_activity(mem_snap, mem_snap["bridge"])
     return mem_snap
 
@@ -793,6 +800,7 @@ def main():
                 "recalled_2_hop": rec.get("recalled_2_hop"),
             },
             "live_activity_count": len(result.get("live_activity") or []),
+            "recall_traces": recall_trace_reader.safe_check_summary(result.get("recall_traces") or {}),
             "bridge": bridge_reader.safe_check_summary(result.get("bridge") or {}),
         }, ensure_ascii=False))
         print("Visible records:", len(result["facts"]), "Explicit relations:", len(result["relations"]),
@@ -806,6 +814,13 @@ def main():
                   "Bridge events:", len(br["events"]))
         else:
             print("Bridge unavailable:", br.get("reason"))
+        rt = result.get("recall_traces") or {}
+        if rt.get("status") == "ok":
+            print("Recall traces:", len(rt.get("traces") or []),
+                  "Excluded:", rt.get("excluded_traces_count", 0),
+                  "Redacted items:", rt.get("redacted_items_total", 0))
+        else:
+            print("Recall traces unavailable:", rt.get("reason"))
         return
     serve(args.home, args.port, args.open)
 

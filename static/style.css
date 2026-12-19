@@ -1499,3 +1499,263 @@ input[type="search"], select {
     gap: 6px;
   }
 }
+
+/* Phase 4: Recall Trace Inspector & Observed Graph Paths */
+#rec-date {
+  color-scheme: dark;
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 6px 9px;
+  font: inherit;
+  font-size: 12px;
+}
+
+.graph-edge-group.edge-observed-1hop .graph-edge-label,
+.graph-edge-group.edge-observed-2hop .graph-edge-label {
+  fill: #6ee7b7;
+  font-weight: 700;
+  paint-order: stroke;
+  stroke: #0b1120;
+  stroke-width: 4px;
+  stroke-linejoin: round;
+}
+
+.banner-warn-card {
+  border-color: rgba(251, 191, 36, 0.45);
+  background: rgba(251, 191, 36, 0.06);
+}
+
+.banner-observed {
+  background: rgba(16, 185, 129, 0.12);
+  border: 1px solid rgba(52, 211, 153, 0.55);
+  color: #d1fae5;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.recalls-breakdown {
+  margin-top: 12px;
+}
+
+.recalls-disclaimer {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+  font-size: 12px;
+}
+
+.pipeline-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.pipeline-stage {
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--bg);
+  padding: 6px 10px;
+}
+
+.pipeline-stage.stage-executed {
+  border-color: rgba(56, 189, 248, 0.4);
+  background: rgba(56, 189, 248, 0.05);
+}
+
+.pipeline-stage.stage-skipped {
+  opacity: 0.6;
+  border-style: dashed;
+}
+
+.pipeline-stage summary {
+  cursor: pointer;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  list-style: none;
+}
+
+.pipeline-stage summary::-webkit-details-marker {
+  display: none;
+}
+
+.pipeline-bar-track {
+  height: 6px;
+  border-radius: 99px;
+  background: var(--bg-elev);
+  margin-top: 5px;
+  overflow: hidden;
+}
+
+.pipeline-bar-fill {
+  height: 100%;
+  border-radius: 99px;
+  background: var(--accent);
+}
+
+.pipeline-stage-body {
+  margin-top: 6px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.rec-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+}
+
+.rec-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.rec-table th,
+.rec-table td {
+  text-align: left;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border);
+  vertical-align: top;
+}
+
+.rec-table th {
+  font-size: 11px;
+  color: var(--text-muted);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.rec-score-cell {
+  font-family: var(--mono);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.rec-dist-row {
+  display: grid;
+  grid-template-columns: minmax(110px, 1fr) 1fr auto;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  margin-bottom: 6px;
+}
+
+.rec-dist-track {
+  height: 8px;
+  background: var(--bg);
+  border-radius: 99px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+}
+
+.rec-dist-fill {
+  height: 100%;
+  background: var(--accent);
+  border-radius: 99px;
+}
+
+.rec-dist-fill.fill-warn {
+  background: var(--amber);
+}
+
+.rec-dist-fill.fill-green {
+  background: var(--green);
+}
+
+.line-observed {
+  border-top: 3px solid #10b981;
+}
+
+.marker-obs {
+  fill: #10b981;
+}
+
+.graph-edge-group.edge-observed-1hop .graph-edge-line {
+  stroke: #10b981;
+  stroke-width: 3.5px;
+  opacity: 1;
+}
+
+.graph-edge-group.edge-observed-2hop .graph-edge-line {
+  stroke: #34d399;
+  stroke-width: 3.5px;
+  stroke-dasharray: 8 3;
+  opacity: 1;
+}
+
+.graph-edge-group.edge-observed-1hop .graph-edge-label,
+.graph-edge-group.edge-observed-2hop .graph-edge-label {
+  fill: #6ee7b7;
+  font-weight: 700;
+}
+
+.graph-node.node-observed-start .graph-node-circle {
+  fill: #052e22;
+  stroke: #10b981;
+  stroke-width: 3.5px;
+}
+
+.graph-node.node-observed-target .graph-node-circle {
+  fill: #0b2d24;
+  stroke: #34d399;
+  stroke-width: 2.5px;
+}
+
+.graph-edge-group.edge-dimmed {
+  opacity: 0.22;
+}
+
+.graph-node.node-dimmed {
+  opacity: 0.32;
+}
+
+.badge-observed {
+  background: rgba(16, 185, 129, 0.16);
+  color: #6ee7b7;
+  border: 1px solid rgba(52, 211, 153, 0.45);
+}
+
+.rec-ctx-badge {
+  font-family: var(--mono);
+  font-size: 11px;
+}
+
+.rec-sub-heading {
+  margin: 12px 0 6px;
+  font-size: 12px;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.rec-edge-card {
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--bg);
+  padding: 8px 10px;
+  margin-bottom: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+}
+
+.rec-edge-card.is-selected {
+  border-color: rgba(52, 211, 153, 0.55);
+  background: rgba(16, 185, 129, 0.06);
+}
+
+@media (max-width: 640px) {
+  .rec-dist-row {
+    grid-template-columns: minmax(90px, 1fr) 70px auto;
+  }
+}

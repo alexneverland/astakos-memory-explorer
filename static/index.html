@@ -21,6 +21,7 @@
         <span id="conn-pill" class="pill pill-conn">Αναμονή</span>
         <span id="schema-pill" class="pill">Μνήμη v3</span>
         <span id="bridge-pill" class="pill">Bridge —</span>
+        <span id="trace-pill" class="pill">Ίχνη —</span>
         <span id="tz-pill" class="pill">Europe/Athens</span>
         <span id="refresh-meta" class="meta-text" aria-live="polite">Αναμονή φόρτωσης…</span>
       </div>
@@ -55,6 +56,7 @@
   <nav class="tab-nav" role="tablist" aria-label="Ενότητες Explorer">
     <button type="button" role="tab" class="tab-btn active" id="tab-overview" aria-selected="true" aria-controls="panel-overview" data-tab="overview">Επισκόπηση</button>
     <button type="button" role="tab" class="tab-btn" id="tab-activity" aria-selected="false" aria-controls="panel-activity" data-tab="activity">Ζωντανή Δραστηριότητα <span id="activity-new-badge" class="tab-count-badge" hidden>0</span></button>
+    <button type="button" role="tab" class="tab-btn" id="tab-recalls" aria-selected="false" aria-controls="panel-recalls" data-tab="recalls">Ανακλήσεις Μνήμης</button>
     <button type="button" role="tab" class="tab-btn" id="tab-browser" aria-selected="false" aria-controls="panel-browser" data-tab="browser">Μνήμες</button>
     <button type="button" role="tab" class="tab-btn" id="tab-graph" aria-selected="false" aria-controls="panel-graph" data-tab="graph">Γράφος Γνώσης</button>
     <button type="button" role="tab" class="tab-btn" id="tab-bridge" aria-selected="false" aria-controls="panel-bridge" data-tab="bridge">Bridge Monitor</button>
@@ -214,6 +216,83 @@
       </div>
     </section>
 
+    <!-- TAB: RECALL TRACES & MEMORY QUALITY DASHBOARD (PHASE 4) -->
+    <section id="panel-recalls" class="tab-panel" role="tabpanel" aria-labelledby="tab-recalls" hidden>
+      <article id="recalls-unavailable-card" class="panel-card banner-warn-card" hidden>
+        <div class="card-header">
+          <h2>Η καταγραφή ιχνών ανάκλησης (Recall Tracing) δεν είναι διαθέσιμη</h2>
+          <button id="recalls-try-demo" type="button" class="btn btn-small btn-secondary">Δοκιμή Συνθετικής Επίδειξης</button>
+        </div>
+        <p id="recalls-unavailable-text" class="muted-note"></p>
+        <p class="muted-note">Η τηλεμετρία ανάκλησης είναι αυστηρά opt-in (<code>recall_tracing_enabled: false</code> από προεπιλογή στο <code>config.json</code>), αποθηκεύεται σε ξεχωριστή βάση <code>recall_traces.db</code> (έως 500 ίχνη ανά προφίλ) και δεν καταγράφει ποτέ κείμενο ερωτήματος, prompts, περιεχόμενο μνημών ή embeddings.</p>
+      </article>
+
+      <article id="recalls-quality-card" class="panel-card">
+        <div class="card-header">
+          <h2>Πίνακας Ποιότητας Μνήμης (Real Recall Traces)</h2>
+          <span id="recalls-quality-meta" class="muted-note">—</span>
+        </div>
+        <div id="recalls-quality-kpis" class="kpi-grid"></div>
+        <div id="recalls-quality-breakdown" class="diag-grid recalls-breakdown"></div>
+        <p id="recalls-accuracy-disclaimer" class="muted-note recalls-disclaimer">Η συχνότητα ανάκλησης, η καθυστέρηση και ο λόγος επιλογής δεν αποτελούν απόδειξη πραγματικής ορθότητας ή εσωτερικής χρήσης από το LLM.</p>
+      </article>
+
+      <div class="toolbar panel-card">
+        <div class="filter-row">
+          <label class="field-group">
+            <span>Κανάλι</span>
+            <select id="rec-channel"></select>
+          </label>
+          <label class="field-group">
+            <span>Μέθοδος ανάκτησης</span>
+            <select id="rec-method"></select>
+          </label>
+          <label class="field-group">
+            <span>Ημερομηνία (Αθήνα)</span>
+            <input id="rec-date" type="date">
+          </label>
+          <label class="field-group">
+            <span>Αριθμός αλμάτων</span>
+            <select id="rec-hops">
+              <option value="all">Όλα</option>
+              <option value="0">0-hop (άμεση)</option>
+              <option value="1">1-hop</option>
+              <option value="2">2-hop</option>
+            </select>
+          </label>
+          <label class="field-group">
+            <span>Καθυστέρηση</span>
+            <select id="rec-latency">
+              <option value="all">Όλες</option>
+              <option value="lt25">&lt; 25 ms</option>
+              <option value="25to100">25 – 100 ms</option>
+              <option value="gt100">&gt; 100 ms</option>
+            </select>
+          </label>
+          <label class="field-group">
+            <span>Επιλεγμένες μνήμες</span>
+            <select id="rec-result">
+              <option value="all">Όλες</option>
+              <option value="with_selected">Με επιλογή (&gt;0)</option>
+              <option value="zero_result">Μηδενικό αποτέλεσμα (0)</option>
+            </select>
+          </label>
+          <div class="field-actions">
+            <button id="rec-reset" type="button" class="btn btn-small">Καθαρισμός</button>
+          </div>
+        </div>
+        <div class="toolbar-footer">
+          <span id="rec-count" class="muted-note">0 ίχνη ανάκλησης</span>
+          <span id="rec-retention-meta" class="muted-note">Όριο διατήρησης: 500 ίχνη/προφίλ</span>
+        </div>
+      </div>
+
+      <div class="split-workspace">
+        <div id="rec-list" class="panel-card list-pane" role="listbox" aria-label="Λίστα ιχνών ανάκλησης (μόνο ανάγνωση)"></div>
+        <aside id="rec-detail" class="panel-card detail-pane" aria-live="polite" aria-label="Λεπτομέρειες επιλεγμένου ίχνους ανάκλησης"></aside>
+      </div>
+    </section>
+
     <!-- TAB 2: MEMORY BROWSER -->
     <section id="panel-browser" class="tab-panel" role="tabpanel" aria-labelledby="tab-browser" hidden>
       <div class="toolbar panel-card">
@@ -343,9 +422,18 @@
           <span class="legend-item"><i class="line line-negated"></i> Ρητή άρνηση (negated)</span>
           <span class="legend-item"><i class="line line-historical"></i> Ιστορική / ληγμένη</span>
           <span class="legend-item"><i class="line line-path"></i> Χειροκίνητη διαδρομή (όχι agent recall)</span>
+          <span class="legend-item"><i class="line line-observed"></i> Παρατηρημένη διαδρομή ανάκλησης (trace)</span>
           <span id="graph-summary" class="muted-note"></span>
         </div>
         <div id="graph-recall-note" class="muted-note graph-honesty-note"></div>
+      </div>
+
+      <div id="graph-observed-banner" class="banner banner-observed" hidden>
+        <div>
+          <strong>Παρατηρημένη Διαδρομή Ανάκλησης (Observed Trace):</strong>
+          <span id="graph-observed-text"></span>
+        </div>
+        <button id="graph-clear-observed" type="button" class="btn btn-small">Έξοδος από Παρατηρημένη Διαδρομή</button>
       </div>
 
       <div id="graph-empty-banner" class="banner banner-info" hidden>
@@ -368,6 +456,9 @@
               </marker>
               <marker id="arrow-sel" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
                 <path d="M 0 1.5 L 9 5 L 0 8.5 z" class="marker-sel"></path>
+              </marker>
+              <marker id="arrow-obs" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+                <path d="M 0 1.5 L 9 5 L 0 8.5 z" class="marker-obs"></path>
               </marker>
             </defs>
             <g id="graph-viewport" transform="translate(0, 0) scale(1)">
