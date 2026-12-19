@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Astakos Memory Explorer</title>
+  <title>Astakos Explorer — Memory &amp; Bridge</title>
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
@@ -13,12 +13,16 @@
     <div class="header-brand">
       <div class="brand-row">
         <span class="brand-mark" aria-hidden="true">◆</span>
-        <h1>Astakos Memory Explorer</h1>
+        <h1>Astakos Explorer</h1>
         <span id="mode-badge" class="badge badge-live">Ζωντανή Λειτουργία</span>
       </div>
       <div class="meta-strip">
         <span id="scope-pill" class="pill">—</span>
-        <span id="schema-pill" class="pill">Σχήμα v3</span>
+        <span id="conn-pill" class="pill pill-conn">Αναμονή</span>
+        <span id="schema-pill" class="pill">Μνήμη v3</span>
+        <span id="bridge-pill" class="pill">Bridge —</span>
+        <span id="trace-pill" class="pill">Ίχνη —</span>
+        <span id="tz-pill" class="pill">Europe/Athens</span>
         <span id="refresh-meta" class="meta-text" aria-live="polite">Αναμονή φόρτωσης…</span>
       </div>
     </div>
@@ -36,7 +40,7 @@
   <div class="banner-stack" aria-live="polite">
     <div id="demo-banner" class="banner banner-demo" hidden>
       <strong>Συνθετική Επίδειξη (Μη-Πραγματικά Δεδομένα):</strong>
-      <span>Προβάλλονται αποκλειστικά φανταστικά παραδείγματα για δοκιμή διεπαφής και γράφου. Δεν τροποποιείται καμία παραγωγική βάση.</span>
+      <span>Προβάλλονται αποκλειστικά φανταστικά παραδείγματα Memory &amp; Bridge. Δεν αναμειγνύονται με παραγωγικά δεδομένα και δεν τροποποιείται καμία βάση.</span>
       <button id="exit-demo-btn" type="button" class="btn btn-small">Επιστροφή στα Ζωντανά Δεδομένα</button>
     </div>
     <div id="error-banner" class="banner banner-error" hidden>
@@ -51,9 +55,13 @@
 
   <nav class="tab-nav" role="tablist" aria-label="Ενότητες Explorer">
     <button type="button" role="tab" class="tab-btn active" id="tab-overview" aria-selected="true" aria-controls="panel-overview" data-tab="overview">Επισκόπηση</button>
+    <button type="button" role="tab" class="tab-btn" id="tab-activity" aria-selected="false" aria-controls="panel-activity" data-tab="activity">Ζωντανή Δραστηριότητα <span id="activity-new-badge" class="tab-count-badge" hidden>0</span></button>
+    <button type="button" role="tab" class="tab-btn" id="tab-recalls" aria-selected="false" aria-controls="panel-recalls" data-tab="recalls">Ανακλήσεις Μνήμης</button>
     <button type="button" role="tab" class="tab-btn" id="tab-browser" aria-selected="false" aria-controls="panel-browser" data-tab="browser">Μνήμες</button>
     <button type="button" role="tab" class="tab-btn" id="tab-graph" aria-selected="false" aria-controls="panel-graph" data-tab="graph">Γράφος Γνώσης</button>
-    <button type="button" role="tab" class="tab-btn" id="tab-timeline" aria-selected="false" aria-controls="panel-timeline" data-tab="timeline">Χρονολόγιο</button>
+    <button type="button" role="tab" class="tab-btn" id="tab-bridge" aria-selected="false" aria-controls="panel-bridge" data-tab="bridge">Bridge Monitor</button>
+    <button type="button" role="tab" class="tab-btn" id="tab-bridge-timeline" aria-selected="false" aria-controls="panel-bridge-timeline" data-tab="bridge-timeline">Χρονολόγιο Bridge</button>
+    <button type="button" role="tab" class="tab-btn" id="tab-timeline" aria-selected="false" aria-controls="panel-timeline" data-tab="timeline">Χρονολόγιο Μνήμης</button>
     <button type="button" role="tab" class="tab-btn" id="tab-diagnostics" aria-selected="false" aria-controls="panel-diagnostics" data-tab="diagnostics">Διαγνωστικά</button>
   </nav>
 
@@ -64,10 +72,21 @@
 
       <div class="panel-card metadata-bar" id="overview-meta-bar"></div>
 
+      <article class="panel-card bridge-overview-card" id="overview-bridge-card">
+        <div class="card-header">
+          <h2>Σύνοψη Follow-up Bridge</h2>
+          <div class="card-header-actions">
+            <span id="overview-bridge-snapshot-note" class="muted-note">Ανεξάρτητο στιγμιότυπο read-only</span>
+            <button id="overview-open-bridge" type="button" class="btn btn-small btn-primary">Άνοιγμα Bridge Monitor</button>
+          </div>
+        </div>
+        <div id="overview-bridge-body"></div>
+      </article>
+
       <div class="charts-grid">
         <article class="panel-card">
           <div class="card-header">
-            <h2>Κατανομή Κατάστασης</h2>
+            <h2>Κατανομή Κατάστασης Μνημών</h2>
             <span id="chart-status-denom" class="muted-note"></span>
           </div>
           <div id="chart-statuses" class="svg-chart-host"></div>
@@ -88,6 +107,189 @@
           </div>
           <div id="chart-domains" class="svg-chart-host"></div>
         </article>
+      </div>
+    </section>
+
+    <!-- TAB: LIVE ACTIVITY & RECALL INSPECTOR (PHASE 3) -->
+    <section id="panel-activity" class="tab-panel" role="tabpanel" aria-labelledby="tab-activity" hidden>
+      <div class="subtab-bar">
+        <button type="button" id="act-sub-feed" class="btn btn-primary" aria-pressed="true">Ροή Δραστηριότητας</button>
+        <button type="button" id="act-sub-recall" class="btn btn-secondary" aria-pressed="false">Επιθεωρητής Ανάκλησης (Recall)</button>
+        <span id="act-poll-status" class="muted-note"></span>
+      </div>
+
+      <div id="act-feed-view" class="tab-panel-inner">
+        <div class="toolbar panel-card">
+          <div class="filter-row">
+            <label class="field-group grow">
+              <span>Αναζήτηση δραστηριότητας</span>
+              <input id="act-search" type="search" placeholder="Συμβάν, οντότητα, ID, αιτία…" autocomplete="off">
+            </label>
+            <label class="field-group">
+              <span>Πηγή</span>
+              <select id="act-source">
+                <option value="all">Όλες οι πηγές</option>
+                <option value="memory">Μνήμη (curator_log)</option>
+                <option value="relationships">Σχέσεις &amp; Επικύρωση</option>
+                <option value="bridge_candidates">Bridge Υποψήφιοι</option>
+                <option value="bridge">Bridge Υποθέσεις &amp; Αποστολές</option>
+              </select>
+            </label>
+            <label class="field-group">
+              <span>Κατηγορία</span>
+              <select id="act-category">
+                <option value="all">Όλες</option>
+                <option value="memory_create">Δημιουργία μνήμης</option>
+                <option value="memory_update">Ενημέρωση / Διαγραφή</option>
+                <option value="memory_split_merge">Split / Merge</option>
+                <option value="relationship_enrichment">Εμπλουτισμός σχέσεων</option>
+                <option value="relationship_validation">Επικύρωση / Απόρριψη σχέσεων</option>
+                <option value="relationship_lifecycle">Κύκλος ζωής σχέσεων</option>
+                <option value="bridge_candidate">Ανίχνευση υποψηφίων</option>
+                <option value="bridge_lifecycle">Προγραμματισμός &amp; Συμφιλίωση</option>
+                <option value="bridge_delivery">Αποστολές &amp; Αποδείξεις</option>
+              </select>
+            </label>
+            <label class="field-group">
+              <span>Κανάλι Scope</span>
+              <select id="act-channel"></select>
+            </label>
+            <label class="field-group">
+              <span>Εμφάνιση</span>
+              <select id="act-recency">
+                <option value="all">Όλα (ιστορικά &amp; νέα)</option>
+                <option value="new">Μόνο νέα μετά το polling</option>
+                <option value="historical">Μόνο ιστορικά (baseline)</option>
+              </select>
+            </label>
+            <label class="field-group">
+              <span>Σοβαρότητα</span>
+              <select id="act-severity">
+                <option value="all">Όλες</option>
+                <option value="info">info</option>
+                <option value="warning">warning</option>
+                <option value="error">error</option>
+              </select>
+            </label>
+            <div class="field-actions">
+              <button id="act-clear-new" type="button" class="btn btn-small">Εκκαθάριση νέων</button>
+              <button id="act-reset" type="button" class="btn btn-small">Καθαρισμός</button>
+            </div>
+          </div>
+          <div class="toolbar-footer">
+            <span id="act-count" class="muted-note">0 συμβάντα</span>
+            <span class="muted-note">Ώρα Europe/Athens · Τα «ΝΕΟ» συμβάντα εντοπίζονται από το polling χωρίς διπλοεγγραφές.</span>
+          </div>
+        </div>
+
+        <div id="act-list" class="panel-card timeline-list"></div>
+      </div>
+
+      <div id="act-recall-view" class="tab-panel-inner" hidden>
+        <div class="kpi-grid" id="recall-kpis"></div>
+
+        <article class="panel-card banner-info-card">
+          <div class="card-header">
+            <h2>Διαθέσιμη vs Μη Διαθέσιμη Τηλεμετρία Ανάκλησης (Schema v3)</h2>
+            <span class="muted-note">Χωρίς επινοημένα scores, αιτιολογήσεις ή διαδρομές</span>
+          </div>
+          <div id="recall-availability-body"></div>
+        </article>
+
+        <div class="diag-grid">
+          <article class="panel-card">
+            <div class="card-header">
+              <h2>Πρόσφατες Ανακλήσεις (facts.last_recalled_at)</h2>
+              <span class="muted-note">Εξουσιοδοτημένες μνήμες ιδιοκτήτη</span>
+            </div>
+            <div id="recall-recent-host"></div>
+          </article>
+
+          <article class="panel-card">
+            <div class="card-header">
+              <h2>Συχνότερες Ανακλήσεις (facts.recall_count)</h2>
+              <span class="muted-note">Συνολικές καταγεγραμμένες ανακλήσεις</span>
+            </div>
+            <div id="recall-top-host"></div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB: RECALL TRACES & MEMORY QUALITY DASHBOARD (PHASE 4) -->
+    <section id="panel-recalls" class="tab-panel" role="tabpanel" aria-labelledby="tab-recalls" hidden>
+      <article id="recalls-unavailable-card" class="panel-card banner-warn-card" hidden>
+        <div class="card-header">
+          <h2 id="recalls-unavailable-title">Η καταγραφή ιχνών ανάκλησης (Recall Tracing) δεν είναι διαθέσιμη</h2>
+          <button id="recalls-try-demo" type="button" class="btn btn-small btn-secondary">Δοκιμή Συνθετικής Επίδειξης</button>
+        </div>
+        <p id="recalls-unavailable-text" class="muted-note"></p>
+        <p class="muted-note">Η εξουσιοδότηση τηλεμετρίας είναι αυστηρά opt-in και αποθηκεύεται αποκλειστικά στη βάση <code>astakos_memory.db</code> (<code>schema_meta</code>). Διαχείριση μέσω CLI του Astakos Memory: <code>python scripts/install_plugin.py --enable-recall-tracing --hermes-home "$HERMES_HOME"</code>, <code>--disable-recall-tracing</code> ή <code>--rollback-recall-tracing</code> (έως 500 ίχνη/προφίλ, χωρίς κείμενο ερωτήματος, ονόματα οντοτήτων, prompts, περιεχόμενο μνημών ή embeddings).</p>
+      </article>
+
+      <article id="recalls-quality-card" class="panel-card">
+        <div class="card-header">
+          <h2>Πίνακας Ποιότητας Μνήμης (Real Recall Traces)</h2>
+          <span id="recalls-quality-meta" class="muted-note">—</span>
+        </div>
+        <div id="recalls-quality-kpis" class="kpi-grid"></div>
+        <div id="recalls-quality-breakdown" class="diag-grid recalls-breakdown"></div>
+        <p id="recalls-accuracy-disclaimer" class="muted-note recalls-disclaimer">Η συχνότητα ανάκλησης, η καθυστέρηση και ο λόγος επιλογής δεν αποτελούν απόδειξη πραγματικής ορθότητας ή εσωτερικής χρήσης από το LLM.</p>
+      </article>
+
+      <div class="toolbar panel-card">
+        <div class="filter-row">
+          <label class="field-group">
+            <span>Κανάλι</span>
+            <select id="rec-channel"></select>
+          </label>
+          <label class="field-group">
+            <span>Μέθοδος ανάκτησης</span>
+            <select id="rec-method"></select>
+          </label>
+          <label class="field-group">
+            <span>Ημερομηνία (Αθήνα)</span>
+            <input id="rec-date" type="date">
+          </label>
+          <label class="field-group">
+            <span>Αριθμός αλμάτων</span>
+            <select id="rec-hops">
+              <option value="all">Όλα</option>
+              <option value="0">0-hop (άμεση)</option>
+              <option value="1">1-hop</option>
+              <option value="2">2-hop</option>
+            </select>
+          </label>
+          <label class="field-group">
+            <span>Καθυστέρηση</span>
+            <select id="rec-latency">
+              <option value="all">Όλες</option>
+              <option value="lt25">&lt; 25 ms</option>
+              <option value="25to100">25 – 100 ms</option>
+              <option value="gt100">&gt; 100 ms</option>
+            </select>
+          </label>
+          <label class="field-group">
+            <span>Επιλεγμένες μνήμες</span>
+            <select id="rec-result">
+              <option value="all">Όλες</option>
+              <option value="with_selected">Με επιλογή (&gt;0)</option>
+              <option value="redacted_selection">Αποκρυμμένο / Μη διαθέσιμο</option>
+            </select>
+          </label>
+          <div class="field-actions">
+            <button id="rec-reset" type="button" class="btn btn-small">Καθαρισμός</button>
+          </div>
+        </div>
+        <div class="toolbar-footer">
+          <span id="rec-count" class="muted-note">0 ίχνη ανάκλησης</span>
+          <span id="rec-retention-meta" class="muted-note">Όριο διατήρησης: 500 ίχνη/προφίλ</span>
+        </div>
+      </div>
+
+      <div class="split-workspace">
+        <div id="rec-list" class="panel-card list-pane" role="listbox" aria-label="Λίστα ιχνών ανάκλησης (μόνο ανάγνωση)"></div>
+        <aside id="rec-detail" class="panel-card detail-pane" aria-live="polite" aria-label="Λεπτομέρειες επιλεγμένου ίχνους ανάκλησης"></aside>
       </div>
     </section>
 
@@ -127,6 +329,10 @@
           <label class="field-group">
             <span>Πηγή / Κανάλι Προέλευσης</span>
             <select id="browser-origin"></select>
+          </label>
+          <label class="field-group">
+            <span>Κανάλι Scope</span>
+            <select id="browser-channel"></select>
           </label>
           <label class="field-group">
             <span>Επιβεβαίωση</span>
@@ -183,6 +389,22 @@
             <span>Σχέση (Predicate)</span>
             <select id="graph-predicate"></select>
           </label>
+          <label class="field-group">
+            <span>Κανάλι Scope</span>
+            <select id="graph-channel"></select>
+          </label>
+          <label class="field-group">
+            <span>Εύρος Εξερεύνησης</span>
+            <select id="graph-hop-mode">
+              <option value="all">Όλος ο γράφος</option>
+              <option value="1">Γειτονιά 1-hop επιλεγμένης</option>
+              <option value="2">Διαδρομές 2-hop επιλεγμένης</option>
+            </select>
+          </label>
+          <label class="toggle-chip">
+            <input id="graph-show-historical" type="checkbox">
+            <span>Ιστορικές / ληγμένες σχέσεις</span>
+          </label>
           <label class="toggle-chip">
             <input id="graph-show-isolated" type="checkbox" checked>
             <span>Απομονωμένες τρέχουσες οντότητες</span>
@@ -198,8 +420,21 @@
           <span class="legend-item"><i class="dot dot-isolated"></i> Απομονωμένη οντότητα (τρέχουσα)</span>
           <span class="legend-item"><i class="line line-positive"></i> Ρητή θετική σχέση</span>
           <span class="legend-item"><i class="line line-negated"></i> Ρητή άρνηση (negated)</span>
+          <span class="legend-item"><i class="line line-historical"></i> Ιστορική / ληγμένη</span>
+          <span class="legend-item"><i class="line line-path"></i> Χειροκίνητη διαδρομή (όχι agent recall)</span>
+          <span class="legend-item"><i class="line line-observed"></i> Παρατηρημένη επιλεγμένη ακμή</span>
+          <span class="legend-item"><i class="line line-observed-rejected"></i> Παρατηρημένη (εξερευνήθηκε · απορρίφθηκε)</span>
           <span id="graph-summary" class="muted-note"></span>
         </div>
+        <div id="graph-recall-note" class="muted-note graph-honesty-note"></div>
+      </div>
+
+      <div id="graph-observed-banner" class="banner banner-observed" hidden>
+        <div>
+          <strong>Παρατηρημένη Διαδρομή Ανάκλησης (Observed Trace):</strong>
+          <span id="graph-observed-text"></span>
+        </div>
+        <button id="graph-clear-observed" type="button" class="btn btn-small">Έξοδος από Παρατηρημένη Διαδρομή</button>
       </div>
 
       <div id="graph-empty-banner" class="banner banner-info" hidden>
@@ -223,6 +458,12 @@
               <marker id="arrow-sel" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
                 <path d="M 0 1.5 L 9 5 L 0 8.5 z" class="marker-sel"></path>
               </marker>
+              <marker id="arrow-obs" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+                <path d="M 0 1.5 L 9 5 L 0 8.5 z" class="marker-obs"></path>
+              </marker>
+              <marker id="arrow-obs-rej" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M 0 1.5 L 9 5 L 0 8.5 z" class="marker-obs-rej"></path>
+              </marker>
             </defs>
             <g id="graph-viewport" transform="translate(0, 0) scale(1)">
               <g id="graph-edges"></g>
@@ -234,7 +475,161 @@
       </div>
     </section>
 
-    <!-- TAB 4: TIMELINE -->
+    <!-- TAB 4: BRIDGE MONITOR -->
+    <section id="panel-bridge" class="tab-panel" role="tabpanel" aria-labelledby="tab-bridge" hidden>
+      <div id="bridge-unavailable-banner" class="banner banner-warn" hidden>
+        <div>
+          <strong>Follow-up Bridge μη διαθέσιμο:</strong>
+          <span id="bridge-unavailable-reason"></span>
+        </div>
+        <button id="bridge-try-demo" type="button" class="btn btn-small btn-secondary">Δοκιμή Συνθετικής Επίδειξης</button>
+      </div>
+
+      <div id="bridge-warnings-host"></div>
+
+      <div id="bridge-content-shell">
+        <div class="panel-card metadata-bar" id="bridge-status-strip"></div>
+
+        <div class="kpi-grid" id="bridge-kpis"></div>
+
+        <article class="panel-card" id="bridge-upcoming-card">
+          <div class="card-header">
+            <h2>Επερχόμενες Προγραμματισμένες Ενέργειες</h2>
+            <span class="muted-note">Ώρα Europe/Athens · Προγραμματισμένη αξιολόγηση ≠ επιβεβαιωμένη αποστολή</span>
+          </div>
+          <div id="bridge-upcoming-list" class="upcoming-strip"></div>
+        </article>
+
+        <div class="toolbar panel-card">
+          <div class="filter-row">
+            <label class="field-group grow">
+              <span>Αναζήτηση υπόθεσης</span>
+              <input id="bridge-search" type="search" placeholder="Τίτλος, ID, οντότητα ή λόγος κλεισίματος…" autocomplete="off">
+            </label>
+            <label class="field-group">
+              <span>Κατάσταση Follow-up</span>
+              <select id="bridge-status-filter">
+                <option value="all">Όλες οι εξουσιοδοτημένες</option>
+                <option value="open">Ανοιχτές (open)</option>
+                <option value="held">Σε αναμονή / έλεγχο (held / uncertain)</option>
+                <option value="terminal">Ολοκληρωμένες / Τερματικές</option>
+                <option value="active">active</option>
+                <option value="proposed">proposed</option>
+                <option value="blocked">blocked</option>
+                <option value="needs_recheck">needs_recheck</option>
+                <option value="needs_rebind_review">needs_rebind_review</option>
+                <option value="uncertain_sent">uncertain_sent</option>
+                <option value="completed">completed</option>
+                <option value="cancelled">cancelled</option>
+                <option value="expired">expired</option>
+              </select>
+            </label>
+            <label class="field-group">
+              <span>Τύπος Trigger</span>
+              <select id="bridge-trigger-filter"></select>
+            </label>
+            <label class="field-group">
+              <span>Κανάλι Scope</span>
+              <select id="bridge-channel-filter"></select>
+            </label>
+            <label class="field-group">
+              <span>Κατάσταση Αποστολής</span>
+              <select id="bridge-delivery-filter">
+                <option value="all">Όλες</option>
+                <option value="confirmed">Επιβεβαιωμένη (receipt)</option>
+                <option value="scheduled">Προγραμματισμένη</option>
+                <option value="attempted_unconfirmed">Απόπειρα χωρίς επιβεβαίωση</option>
+                <option value="uncertain_unconfirmed">Αβέβαιη αποστολή (uncertain)</option>
+                <option value="refused">Απορριφθείσα (refused)</option>
+                <option value="failed">Αποτυχημένη (failed)</option>
+                <option value="none">Χωρίς αποστολή</option>
+              </select>
+            </label>
+            <label class="field-group">
+              <span>Πηγή Μνήμης</span>
+              <select id="bridge-source-filter">
+                <option value="all">Όλες</option>
+                <option value="bound_current">Ενεργή &amp; συγχρονισμένη</option>
+                <option value="revision_changed">Αλλαγή αναθεώρησης</option>
+                <option value="superseded">Αντικατεστημένη (superseded)</option>
+                <option value="expired">Ληγμένη / Αρχειοθετημένη</option>
+                <option value="missing_or_unauthorized">Ελλείπουσα / Μη εξουσιοδοτημένη</option>
+              </select>
+            </label>
+            <div class="field-actions">
+              <button id="bridge-reset" type="button" class="btn btn-small">Καθαρισμός</button>
+            </div>
+          </div>
+          <div class="toolbar-footer">
+            <span id="bridge-count" class="muted-note">0 υποθέσεις</span>
+            <span class="muted-note">Owner-wide προβολή επαληθευμένων καναλιών ιδιοκτήτη · μη επαληθευμένα/ξένα/session αποκλείονται fail-closed.</span>
+          </div>
+        </div>
+
+        <div class="split-workspace bridge-workspace">
+          <div id="bridge-list" class="panel-card list-pane" role="listbox" aria-label="Λίστα Bridge follow-ups (μόνο ανάγνωση)"></div>
+          <aside id="bridge-detail" class="panel-card detail-pane" aria-live="polite" aria-label="Κύκλος ζωής και λεπτομέρειες επιλεγμένου follow-up"></aside>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 5: BRIDGE TIMELINE -->
+    <section id="panel-bridge-timeline" class="tab-panel" role="tabpanel" aria-labelledby="tab-bridge-timeline" hidden>
+      <div class="toolbar panel-card">
+        <div class="filter-row">
+          <label class="field-group grow">
+            <span>Αναζήτηση γεγονότος Bridge</span>
+            <input id="bt-search" type="search" placeholder="Τύπος, αιτία, υπόθεση, actor…" autocomplete="off">
+          </label>
+          <label class="field-group">
+            <span>Κατηγορία</span>
+            <select id="bt-category">
+              <option value="all">Όλες οι κατηγορίες</option>
+              <option value="state">Μεταβάσεις κατάστασης</option>
+              <option value="scheduling">Προγραμματισμός / Leases</option>
+              <option value="delivery">Απόπειρες &amp; Αποδείξεις αποστολής</option>
+              <option value="reconciliation">Συμφιλίωση (Reconciliation)</option>
+              <option value="completion">Ολοκλήρωση / Ακύρωση</option>
+            </select>
+          </label>
+          <label class="field-group">
+            <span>Τύπος Συμβάντος</span>
+            <select id="bt-type"></select>
+          </label>
+          <label class="field-group">
+            <span>Υπόθεση (Case)</span>
+            <select id="bt-case"></select>
+          </label>
+          <label class="field-group">
+            <span>Σοβαρότητα</span>
+            <select id="bt-severity">
+              <option value="all">Όλες</option>
+              <option value="info">Πληροφοριακά (info)</option>
+              <option value="warning">Προειδοποιήσεις (warning)</option>
+              <option value="error">Σφάλματα (error)</option>
+            </select>
+          </label>
+          <label class="field-group">
+            <span>Σειρά</span>
+            <select id="bt-sort">
+              <option value="desc">Πιο πρόσφατα πρώτα</option>
+              <option value="asc">Χρονολογική (παλαιότερα πρώτα)</option>
+            </select>
+          </label>
+          <div class="field-actions">
+            <button id="bt-reset" type="button" class="btn btn-small">Καθαρισμός</button>
+          </div>
+        </div>
+        <div class="toolbar-footer">
+          <span id="bt-count" class="muted-note">0 συμβάντα</span>
+          <span class="muted-note">Ώρα Europe/Athens · Περιορισμένο σε εξουσιοδοτημένες υποθέσεις χωρίς raw logs ή παραλήπτες.</span>
+        </div>
+      </div>
+
+      <div id="bt-list" class="panel-card timeline-list"></div>
+    </section>
+
+    <!-- TAB 6: MEMORY TIMELINE -->
     <section id="panel-timeline" class="tab-panel" role="tabpanel" aria-labelledby="tab-timeline" hidden>
       <div class="toolbar panel-card">
         <div class="filter-row">
@@ -263,15 +658,16 @@
       <div id="timeline-list" class="panel-card timeline-list"></div>
     </section>
 
-    <!-- TAB 5: DIAGNOSTICS -->
+    <!-- TAB 7: DIAGNOSTICS -->
     <section id="panel-diagnostics" class="tab-panel" role="tabpanel" aria-labelledby="tab-diagnostics" hidden>
       <div class="banner banner-info">
         <div>
           <strong>Συγκεντρωτική τηλεμετρία προφίλ (μόνο αριθμητικά μεγέθη):</strong>
-          <span>Χωρίς αναγνωριστικά γύρου, provider/model, prompts ή ιδιωτικό κείμενο. Τα κανονικά αποτελέσματα curator διαχωρίζονται ρητά από τους μετρητές σχέσεων.</span>
+          <span>Χωρίς αναγνωριστικά γύρου, provider/model, prompts, παραλήπτες ή ιδιωτικό κείμενο. Η μη διαθέσιμη τηλεμετρία διακρίνεται ρητά από το μηδέν.</span>
         </div>
       </div>
 
+      <h2 class="section-heading">Astakos Memory — Curator &amp; Σχέσεις</h2>
       <div class="diag-grid">
         <article class="panel-card">
           <div class="card-header">
@@ -291,10 +687,61 @@
 
         <article class="panel-card diag-full">
           <div class="card-header">
+            <h2>Έλεγχος Ποιότητας Σχέσεων &amp; Ιστορική Τάση</h2>
+            <span class="muted-note">Συμβατοί παρονομαστές &amp; χρονοσημασμένες μετρήσεις curator_metrics</span>
+          </div>
+          <div id="diag-rel-quality-host"></div>
+        </article>
+
+        <article class="panel-card diag-full">
+          <div class="card-header">
             <h2>Κατάσταση Ορατών Σχέσεων (relationship_statuses)</h2>
             <span class="muted-note">Εξουσιοδοτημένες ακμές ανά ενεργή/ιστορική κατάσταση</span>
           </div>
           <div id="diag-rel-status-host"></div>
+        </article>
+      </div>
+
+      <h2 class="section-heading">Astakos Follow-up Bridge — Διαγνωστικά &amp; Υγεία</h2>
+      <div class="diag-grid">
+        <article class="panel-card">
+          <div class="card-header">
+            <h2>Ανίχνευση &amp; Εγγραφή Υποψηφίων</h2>
+            <span class="muted-note">candidate_cases ανά decision</span>
+          </div>
+          <div id="diag-bridge-candidates"></div>
+        </article>
+
+        <article class="panel-card">
+          <div class="card-header">
+            <h2>Λόγοι Απόρριψης &amp; Αναμονής (Holds)</h2>
+            <span class="muted-note">Καταγεγραμμένα rejection / hold reasons</span>
+          </div>
+          <div id="diag-bridge-holds"></div>
+        </article>
+
+        <article class="panel-card">
+          <div class="card-header">
+            <h2>Αποτελέσματα Συμφιλίωσης (Reconciliation)</h2>
+            <span class="muted-note">Εξουσιοδοτημένα reconciliation events</span>
+          </div>
+          <div id="diag-bridge-reconcile"></div>
+        </article>
+
+        <article class="panel-card">
+          <div class="card-header">
+            <h2>Μετρητές Αποστολών &amp; Review Telemetry</h2>
+            <span class="muted-note">Επιβεβαιωμένες ≠ απόπειρες ≠ αβέβαιες</span>
+          </div>
+          <div id="diag-bridge-delivery"></div>
+        </article>
+
+        <article class="panel-card diag-full">
+          <div class="card-header">
+            <h2>Υγεία Βάσεων &amp; Φρεσκάδα Στιγμιότυπων</h2>
+            <span class="muted-note">Ανεξάρτητα read-only snapshots (όχι cross-DB transaction)</span>
+          </div>
+          <div id="diag-bridge-health"></div>
         </article>
       </div>
     </section>

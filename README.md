@@ -1,30 +1,79 @@
-# Astakos Memory Explorer
+# Astakos Explorer (Memory & Bridge)
 
-Το **Astakos Memory Explorer** είναι ένα αυτόνομο, τοπικό, **μόνο-ανάγνωσης (read-only)** εργαλείο οπτικοποίησης και επιθεώρησης για το **Astakos Memory (schema v3)**. Δεν τροποποιεί το Astakos Memory, το Astakos Follow-up Bridge, το Hermes Agent ή καμία παραγωγική βάση δεδομένων.
+Το **Astakos Explorer** είναι ένα αυτόνομο, τοπικό, **μόνο-ανάγνωσης (read-only)** εργαλείο παρατηρησιμότητας και επιθεώρησης για το **Astakos Memory (schema v3)** και το **Astakos Follow-up Bridge (schema v6)**. Δεν τροποποιεί το Astakos Memory, το Astakos Follow-up Bridge, το Hermes Agent ή καμία παραγωγική βάση δεδομένων.
+
+
+## Quick start (English)
+
+Astakos Memory Explorer is a local, read-only browser dashboard for [Astakos Memory](https://github.com/alexneverland/astakos-memory) and the optional [Follow-up Bridge](https://github.com/alexneverland/astakos-followup-bridge). The interface is currently Greek. This first public release candidate targets Memory v0.2.0-rc.3 (schema 3) and Bridge v0.1.0-rc.1 (schema 6).
+
+Requires Python 3.11+ and an existing local Hermes installation with Astakos Memory and a verified desktop owner link. No npm, CDN, or additional Explorer packages are needed.
+
+    python server.py --check
+    python server.py --open
+
+On Windows, launch.bat is an equivalent launcher. For a non-default Hermes home, pass --home PATH. The server binds to loopback only; do not expose it on the network. It never writes Memory/Bridge data. Stop it with Ctrl+C.
+
+For tests, clone the matching Memory source beside this repository, or set ASTAKOS_MEMORY_REPO to its path. Run using the compatible Memory/Hermes Python environment:
+
+    python -m unittest discover -s tests -p "test_*.py" -v
+
+The recall trace inspector is optional; use the Memory CLI for authorization (disabled by default). Read the Memory rollback guide before downgrading. Zero-result and code-graph recalls are not traced; telemetry is not a measure of factual accuracy.
+
+License: MIT.
 
 ---
 
 ## Αρχιτεκτονική & Ασφάλεια
 
-- **Αυστηρά Read-Only SQLite WAL**: Ανοίγει την `$HERMES_HOME/astakos_memory/astakos_memory.db` με URI `?mode=ro`, `PRAGMA query_only=ON`, `PRAGMA trusted_schema=OFF` και `BEGIN` snapshot — χωρίς migrations, store constructors ή εγγραφές.
-- **Εντοπισμένο Owner Scope**: Ενσωματώνει το εγκατεστημένο `plugins/astakos-memory/authz.py` (`sql_retrieval_filter`) για τον ένα ρυθμισμένο `desktop` ιδιοκτήτη, με `verified_channel=None` (μόνο channel-neutral εγγραφές) και `session_id=""`.
-- **Αποκλεισμός `forgotten`**: Οι ξεχασμένες μνήμες εμφανίζονται **μόνο** ως συγκεντρωτικός αριθμός στο `statuses.forgotten` και `relationship_statuses.forgotten` — το περιεχόμενό τους δεν ανακτάται και δεν εκτίθεται ποτέ.
-- **Τοπικό Bind & Session Token**: Ακούει αποκλειστικά στο `127.0.0.1:<port>` (προεπιλογή `8766`). Ένα τυχαίο ανά διεργασία bearer token περνάει μέσω URL fragment (`/#<token>`), διαγράφεται αμέσως από το URL bar με `history.replaceState` και διατηρείται **μόνο στη μνήμη** (ποτέ σε `localStorage` ή query string).
-- **Strict CSP & DOM Hygiene**: Αυστηρό `Content-Security-Policy` (`default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'`), `Cache-Control: no-store`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, μηδέν `innerHTML` ή inline `style`/`onclick`.
+- **Ανεξάρτητα Read-Only SQLite WAL Snapshots**:
+  - Ανοίγει την `$HERMES_HOME/astakos_memory/astakos_memory.db` (schema v3) και την `$HERMES_HOME/plugin-data/astakos-followup-bridge/bridge.db` (schema v6) με URI `?mode=ro`, `PRAGMA query_only=ON`, `PRAGMA trusted_schema=OFF` και ξεχωριστό `BEGIN` snapshot — χωρίς store constructors, migrations ή εγγραφές.
+  - Οι δύο βάσεις διαβάζονται ανεξάρτητα· **δεν** υπάρχει ισχυρισμός cross-database atomic consistency.
+  - Εάν η `bridge.db` λείπει, είναι μη αναγνώσιμη ή έχει μη υποστηριζόμενο schema, ο Memory Explorer παραμένει πλήρως λειτουργικός.
+- **Αποκλειστικό Owner-Wide Scope (Φάση 3)**:
+  - Ο Explorer λειτουργεί ως ιδιωτική, τοπική κονσόλα διαχείρισης για τον επαληθευμένο ιδιοκτήτη — **όχι** ως συνομιλητικό κανάλι Hermes.
+  - Επικυρώνει αυστηρά το `owner-links.json` (`desktop` μοναδικός ιδιοκτήτης, κανάλια `telegram`/`whatsapp` προστίθενται **μόνο** αν αντιστοιχούν στον ίδιο ιδιοκτήτη).
+  - Συνδυάζει `authz.sql_read_filter` (με `session_id=""`, οπότε οι `session` εγγραφές αποκλείονται πάντα) με ρητή λίστα επαληθευμένων καναλιών `applicable_channel` και επανέλεγχο σε Python.
+  - Επιτρέπει προβολή των επαληθευμένων εγγραφών του ιδιοκτήτη σε `desktop`, `telegram` και λοιπά συνδεδεμένα κανάλια με φίλτρα καναλιού σε όλο το UI, διατηρώντας πλήρη απομόνωση ξένων ιδιοκτητών/προφίλ, αποκλεισμό περιεχομένου `forgotten` και fail-closed απόκρυψη πηγής.
+  - Δεν τροποποιεί την εξουσιοδότηση συνομιλητικής ανάκλησης στο Astakos Memory ή το Bridge.
+- **Αποκλεισμός `forgotten` & Μυστικών**:
+  - Οι ξεχασμένες μνήμες εμφανίζονται **μόνο** ως συγκεντρωτικός αριθμός (`statuses.forgotten`, `relationship_statuses.forgotten`).
+  - Τα `target_recipient`, `reservation_token`, `bridge_m5_grant`, `recipient`, raw `kv` tokens/nonces, prompts και raw cron tracebacks δεν εκτίθενται ποτέ.
+  - Οι έξοδοι κειμένου περνούν από `secrets.py` (ή fallback regexPatterns) του Bridge.
+- **Ώρα `Europe/Athens`**:
+  - Όλες οι χρονικές σημάνσεις Bridge εμφανίζονται σε `Europe/Athens` (με ακριβή υποστήριξη EU DST ακόμα και σε Windows Python χωρίς `tzdata`).
+- **Τοπικό Bind, Bearer Auth & Strict CSP**:
+  - Ακούει αποκλειστικά στο `127.0.0.1:<port>` (προεπιλογή `8766`).
+  - Τυχαίο ανά διεργασία bearer token μέσω URL fragment (`/#<token>`), διαγράφεται αμέσως με `history.replaceState` και διατηρείται **μόνο στη μνήμη**.
+  - Αυστηρό `Content-Security-Policy` (`default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'`), `Cache-Control: no-store`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, μηδέν `innerHTML`, `localStorage` ή inline handlers.
 
-## Δυνατότητες Φάσης 1
+## Δυνατότητες
 
-1. **Επισκόπηση**: Καταστάσεις (`active`, `expired`, `superseded`, `archived`, `future`, `forgotten` ως πλήθος μόνο), μεταδεδομένα στιγμιότυπου (`schema`, `scope`, `as_of`, διάρκεια, ειδοποιήσεις περικοπής) και native SVG γραφήματα με ειλικρινείς παρονομαστές.
-2. **Περιηγητής Μνημών**: Αναζήτηση (accent/sigma-folded Ελληνικά, Greeklish, Αγγλικά), φίλτρα (κατάσταση, τύπος, οντότητα, domain, προέλευση, επιβεβαίωση), ταξινόμηση, σελιδοποίηση (50/σελίδα), διάκριση τρεχουσών/ιστορικών, και λεπτομέρειες με εξουσιοδοτημένους συνδέσμους `superseded_by` — χωρίς καμία δυνατότητα επεξεργασίας/διαγραφής/εξαγωγής.
-3. **Διαδραστικός Γράφος Γνώσης**: Zoom/pan (τροχός, drag, `+`/`-`/`0`, βελάκια), φίλτρα οντότητας/predicate/πολικότητας, διακριτή απεικόνιση θετικών έναντι αρνητικών (`negated`) κατευθυνόμενων ακμών, απομονωμένες τρέχουσες οντότητες, επιθεώρηση πηγής με κλικ, ειλικρινής προβολή όταν δεν υπάρχουν ρητές ακμές, και ξεχωριστή **Συνθετική Επίδειξη**.
-4. **Χρονολόγιο**: Εξουσιοδοτημένα συμβάντα `curator_log` για ορατές εγγραφές με φίλτρα ενέργειας/πηγής — χωρίς prompts ή ωμές συνομιλίες.
-5. **Διαγνωστικά Curator & Σχέσεων**: Ξεχωριστοί πίνακες για κανονικά `curator_metrics` (`outcome NOT LIKE 'relationship:%'`) και `relationship_outcomes` (`SUM(ops_applied)`), διάκριση απόντων μετρήσεων από το μηδέν, και `relationship_statuses`.
-6. **Ανανέωση**: Χειροκίνητη + προαιρετικό polling ανά 15s (παύει αυτόματα όταν η καρτέλα δεν είναι ορατή, διατηρεί επιλογές/θέση γράφου, χειρίζεται καθαρά 401 και stale 503).
+### Φάση 1 — Astakos Memory
+1. **Επισκόπηση**: Καταστάσεις (`active`, `expired`, `superseded`, `archived`, `future`, `forgotten` ως πλήθος μόνο), μεταδεδομένα στιγμιότυπου και native SVG γραφήματα.
+2. **Περιηγητής Μνημών**: Αναζήτηση (accent/sigma-folded Ελληνικά, Greeklish, Αγγλικά), φίλτρα, ταξινόμηση, σελιδοποίηση (50/σελίδα), γενεαλογία `superseded_by` και αμφίδρομοι σύνδεσμοι προς σχετικά εξουσιοδοτημένα **Bridge Follow-ups**.
+3. **Διαδραστικός Γράφος Γνώσης**: Zoom/pan, φίλτρα, θετικές vs `negated` κατευθυνόμενες ακμές, απομονωμένες τρέχουσες οντότητες και επιθεωρητής πηγής.
+4. **Χρονολόγιο Μνήμης**: Εξουσιοδοτημένα συμβάντα `curator_log` για ορατές εγγραφές.
+5. **Διαγνωστικά Curator & Σχέσεων**: Διαχωρισμένα `curator_metrics`, `relationship_outcomes` και `relationship_statuses`.
+
+### Φάση 2 — Astakos Follow-up Bridge Monitor
+1. **Σύνοψη Bridge στην Επισκόπηση**: Κατάσταση λειτουργίας (`live` continuous / pilot / `shadow`), τελευταίο cron, ενεργά/σε αναμονή/αβέβαια/ολοκληρωμένα KPIs, επιβεβαιωμένες vs αβέβαιες/αποτυχημένες αποστολές και άμεση μετάβαση στο Bridge Monitor.
+2. **Bridge Monitor**:
+   - Προειδοποιήσεις συμβατότητας (π.χ. `shared_owner_channels` χωρίς `automatic_include_unscoped`) και καραντίνας κρατήσεων (`quarantined`).
+   - Τρέχουσα λειτουργία, κατάσταση αυτόματης πολιτικής (`level/ceiling`), και μεταδεδομένα τελευταίου cron (`jobs.json` + `executions.db`).
+   - Επερχόμενες προγραμματισμένες ενέργειες (διακρίνοντας `DUE` vs `UPCOMING`).
+   - Διαδραστικός κύκλος ζωής **9 σταδίων** (`Πηγή Μνήμης → Ανίχνευση Υποψηφίου → Εγγραφή → Προγραμματισμένος Έλεγχος → Απόφαση Αποστολής → Απόπειρα Αποστολής → Απόδειξη (Receipt) → Συμφιλίωση → Ολοκλήρωση / Επαναπρογραμματισμός`) βασισμένος αποκλειστικά σε πραγματικά καταγεγραμμένα συμβάντα — με κλικ σε στάδιο για φιλτράρισμα ιστορικού.
+   - Αυστηρή διάκριση `scheduled`, `attempted_unconfirmed`, `uncertain_unconfirmed`, `confirmed` (με έγκυρο `message_id`), `refused` και `failed` — ποτέ δεν παρουσιάζεται απόπειρα ή αβέβαιη αποστολή ως επιτυχής.
+   - Γενεαλογία πηγής (`primary`, `previous_version`, `split_candidate`, `merged_source`, `dependency`, `revision_changed`, `superseded`) και αμφίδρομη πλοήγηση με τον Περιηγητή Μνημών.
+3. **Χρονολόγιο Bridge**: Ενοποιημένη χρονολογική ροή (`followup_events`, `delivery_attempts`, `delivery_receipt_evidence`) σε `Europe/Athens`, με φίλτρα κατηγορίας, τύπου, υπόθεσης, σοβαρότητας (`info`/`warning`/`error`) και σειράς.
+4. **Διαγνωστικά Bridge & Υγεία**: Ανίχνευση & εγγραφή υποψηφίων, λόγοι απόρριψης & holds, αποτελέσματα συμφιλίωσης, μετρητές αποστολών & `m4_review` telemetry (διακρίνοντας μη διαθέσιμη τηλεμετρία από το μηδέν), `PRAGMA quick_check`, μέγεθος DB, WAL, cursors και ανεξάρτητη φρεσκάδα στιγμιότυπων.
+5. **Συνθετική Επίδειξη**: Ξεχωριστά επισημασμένα φανταστικά παραδείγματα Memory & Bridge που δεν αναμειγνύονται ποτέ με παραγωγικά δεδομένα.
+6. **Ανανέωση**: Χειροκίνητη + προαιρετικό polling ανά 15s (παύει αυτόματα όταν η καρτέλα δεν είναι ορατή).
 
 ## Χρήση
 
 ```powershell
-# 1. Έλεγχος συμβατότητας & συγκεντρωτικών μετρήσεων (read-only)
+# 1. Έλεγχος συμβατότητας & συγκεντρωτικών μετρήσεων Memory + Bridge (read-only)
 python server.py --check
 
 # 2. Εκκίνηση και αυτόματο άνοιγμα στον browser (Windows launcher)
@@ -35,11 +84,31 @@ python server.py --open
 ```
 
 - **Διακοπή**: Πατήστε `Ctrl+C` στο τερματικό που τρέχει ο `server.py`.
-- **Αυτόματες δοκιμές** (συνθετικά SQLite fixtures + HTTP έλεγχοι):
+- **Αυτόματες δοκιμές** (συνθετικά fixtures Memory v3 + Bridge v6 + HTTP/CSP έλεγχοι):
   ```powershell
   python -m unittest discover -s tests -p "test_*.py" -v
   ```
 
-## Περιορισμοί Φάσης 1
+### Φάση 3 — Live Activity, Owner-wide Visibility & Relationship Quality
+1. **Owner-wide προβολή & φίλτρα καναλιού**: Προβολή όλων των επαληθευμένων καναλιών του ιδιοκτήτη (`channel-neutral`, `desktop`, `telegram`, κ.λπ.) σε Μνήμες, Γράφο, Bridge Monitor και Ζωντανή Δραστηριότητα, με ένδειξη `applicable_channel` διακριτή από το `origin_channel`.
+2. **Ζωντανή Δραστηριότητα (`Ροή Δραστηριότητας`)**: Χρονολογική ροή έως 300 συμβάντων με ντετερμινιστικά `uid` (χωρίς διπλοεγγραφές στο polling) από `curator_log`, `entity_relationships`, `curator_metrics`, Bridge `candidate_cases`, `followup_events`, `delivery_attempts` και `delivery_receipt_evidence`. Διακρίνει ρητά **«Ιστορικό»** από **«ΝΕΟ»** μετά την έναρξη του polling και προσθέτει snapshot-based γραμμές χωρίς ανακατασκευή των υπολοίπων καρτελών.
+3. **Επιθεωρητής Ανάκλησης (Memory Recall Inspector)**: Εμφανίζει μόνο πραγματικά αποθηκευμένα δεδομένα schema v3 (`facts.recall_count`, `facts.last_recalled_at`, `recalled_1_hop`, `recalled_2_hop`) και δηλώνει ειλικρινά ποια per-turn πεδία δεν αποθηκεύονται ακόμα.
+4. **Αναβαθμισμένος Γράφος Γνώσης**: Εξερχόμενες vs εισερχόμενες σχέσεις, toggle ιστορικών/ληγμένων σχέσεων, φίλτρο καναλιού, χειροκίνητη εξερεύνηση **1-hop / 2-hop** με επισήμανση διαδρομής (ξεκάθαρα διαχωρισμένη από την πραγματική ανάκληση του agent).
+5. **Έλεγχος Ποιότητας Σχέσεων**: Όλοι οι πραγματικοί μετρητές από `store.py`, ποσοστά μόνο με συμβατό παρονομαστή (`proposed > 0`) με προειδοποίηση μικρού δείγματος, και ημερήσια ιστορική τάση από χρονοσημασμένες εγγραφές `curator_metrics`.
+6. **Ένδειξη κατάστασης σύνδεσης & polling**: `Συνδεδεμένο` / `Ανανέωση…` / `Παύση (κρυφή καρτέλα)` / `Ανεπίκαιρο` / `Αποσυνδεδεμένο (401)`.
 
-- Δεν περιλαμβάνει το Bridge DB/monitor, live trace instrumentation, εγγραφή/επεξεργασία μνημών, νέο σύστημα αυθεντικοποίησης ή packaging/distribution.
+### Φάση 4 — Recall Trace Inspector & Memory Quality Dashboard
+1. **Ανακλήσεις Μνήμης (`recall_trace_reader.py`)**: Αυστηρά read-only ανάγνωση του προαιρετικού βοηθητικού πίνακα `recall_traces` **και** της αυθεντικής εξουσιοδότησης `schema_meta('recall_trace_authorized')` μέσα στο ίδιο `BEGIN` snapshot της `$HERMES_HOME/astakos_memory/astakos_memory.db` (διατηρώντας το `schema_version = '3'`, χωρίς ανάγνωση `config.json`). Διακρίνει καθαρά `disabled`, `enabled_awaiting_first_trace` (`reason: "awaiting_first_trace"`), `enabled_with_traces` και `disabled_with_traces`.
+2. **Ζωντανή Επανα-εξουσιοδότηση & Redaction**: Αποθηκεύονται μόνο αδιαφανή IDs (`rel_id`, `source_fact_id`, `anchor_fact_id`, `target_fact_id`). Κάθε ονομασία οντότητας και predicate επιλύεται αποκλειστικά κατά την ανάγνωση από τις τρέχουσες εξουσιοδοτημένες σχέσεις (`entity_relationships`). Διαγραμμένες, ανενεργές ή μη εξουσιοδοτημένες εγγραφές αφαιρούνται fail-closed (συμπερ. ελέγχου `anchor_fact_id`/`target_fact_id` και αναϋπολογισμένων hop counts).
+3. **Πίνακας Ποιότητας Μνήμης**: Μέγεθος δείγματος, περίοδος παρατήρησης, συχνότητα/ημέρα, αποκρυμμένες επιλογές (`redacted_selection_count`) — με ρητή ένδειξη ότι τα μηδενικά αποτελέσματα **δεν καταγράφονται** (`untracked_non_empty_only`, `null` αντί `0%`) επειδή οι ανακλήσεις χωρίς αποτελέσματα δεν εκτελούν εγγραφές DB — λόγος υποψηφίων/επιλεγμένων, διάμεση & p95 καθυστέρηση, χρήση 1-hop/2-hop, κατανομή στρατηγικών, λόγοι τελικού φιλτραρίσματος (χωρίς `rescued` ενδιάμεσες απορρίψεις), `traces_with_aborted_overflow`, `trace_storage_bytes` και ρητή αποποίηση ότι οι μετρικές ανάκτησης δεν αποδεικνύουν πραγματική ορθότητα ή εσωτερική χρήση από το LLM.
+4. **Παρατηρημένες Διαδρομές στον Γράφο Γνώσης**: Ξεχωριστή επισήμανση μόνο των εξουσιοδοτημένων ακμών που διασχίστηκαν σε συγκεκριμένο trace (αφετηρία, στόχος, κατεύθυνση, 1-hop/2-hop, επιλεγμένες vs `εξερευνήθηκε · απορρίφθηκε`, banner, αυτόματος καθαρισμός φίλτρων & αυτόματη ενεργοποίηση ιστορικών ακμών) σαφώς διαχωρισμένη από τη χειροκίνητη εξερεύνηση. Απορρίπτει fail-closed symlink/reparse-point διαδρομές.
+5. **Ενεργοποίηση / Απενεργοποίηση / Rollback**: Ο Explorer είναι αυστηρά read-only. Διαχειριστείτε την εξουσιοδότηση με τις υποστηριζόμενες εντολές CLI του Astakos Memory: `python scripts/install_plugin.py --enable-recall-tracing --hermes-home "$HERMES_HOME"`, `--disable-recall-tracing`, και (με σταματημένο Hermes/providers πριν από downgrade) `--rollback-recall-tracing`. Μετά το rollback, ο Explorer επιστρέφει καθαρά `unavailable` (`recall_traces_table_missing`, `tracing_authorized: false`, `tracing_state: "disabled"`).
+
+## Περιορισμοί
+
+- Per-turn recall tracing is disabled by default. Enable it explicitly using the Astakos Memory installer CLI; changing config.json does not authorize tracing.
+- Το `prefetch_injected` / `tool_returned` δείχνει μόνο ότι οι μνήμες επιστράφηκαν στο context/εργαλείο — δεν παρατηρείται εσωτερική χρήση από το LLM.
+- Ανεξάρτητα read-only snapshots (όχι cross-DB transaction).
+- Χωρίς εγγραφή, επεξεργασία, επαναπρογραμματισμό, ακύρωση ή αποστολή ειδοποιήσεων.
+- Χωρίς απομακρυσμένη πρόσβαση, packaging/distribution ή εγκατάσταση εξωτερικών εξαρτήσεων.
+- Η αυτόματη κλήση `/favicon.ico` από τον browser επιστρέφει 404 (χωρίς λειτουργική επίπτωση).
