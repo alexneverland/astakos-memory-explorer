@@ -477,7 +477,7 @@ def snapshot(db, policy, ctx, now=None, *, verified_channels=None, include_trace
         active_ids = {f["id"] for f in facts if f["effective_status"] == "active"}
         rows = conn.execute(
             f"SELECT r.* FROM entity_relationships r "
-            f"LEFT JOIN facts f ON f.id=r.source_fact_id AND ({where}) "
+            f"JOIN facts f ON f.id=r.source_fact_id AND ({where}) AND f.status IN ('active','superseded','archived') "
             f"WHERE ({rel_where}) AND r.status IN ('active','superseded','archived') "
             "ORDER BY r.updated_at DESC LIMIT ?", (*args, *rel_args, LIMIT + 1))
         relationships_truncated = False
@@ -491,6 +491,9 @@ def snapshot(db, policy, ctx, now=None, *, verified_channels=None, include_trace
             app_ch = str(rel.get("applicable_channel") or "").strip().lower()
             r_eff = effective(rel, now)
             sfid = rel["source_fact_id"]
+            # Never expose relationship labels without a readable source in this snapshot.
+            if sfid not in visible:
+                continue
             rel_payload = {
                 "id": rel["id"],
                 "subject_entity_id": rel["subject_entity_id"],

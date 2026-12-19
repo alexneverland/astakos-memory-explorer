@@ -5,7 +5,7 @@
 
 ## Quick start (English)
 
-Astakos Memory Explorer is a local, read-only browser dashboard for [Astakos Memory](https://github.com/alexneverland/astakos-memory) and the optional [Follow-up Bridge](https://github.com/alexneverland/astakos-followup-bridge). The interface is currently Greek. This first public release candidate targets Memory v0.2.0-rc.2 (schema 3) and Bridge v0.1.0-rc.1 (schema 6).
+Astakos Memory Explorer is a local, read-only browser dashboard for [Astakos Memory](https://github.com/alexneverland/astakos-memory) and the optional [Follow-up Bridge](https://github.com/alexneverland/astakos-followup-bridge). The interface is currently Greek. This first public release candidate targets Memory v0.2.0-rc.3 (schema 3) and Bridge v0.1.0-rc.1 (schema 6).
 
 Requires Python 3.11+ and an existing local Hermes installation with Astakos Memory and a verified desktop owner link. No npm, CDN, or additional Explorer packages are needed.
 
@@ -91,7 +91,7 @@ python server.py --open
 
 ### Φάση 3 — Live Activity, Owner-wide Visibility & Relationship Quality
 1. **Owner-wide προβολή & φίλτρα καναλιού**: Προβολή όλων των επαληθευμένων καναλιών του ιδιοκτήτη (`channel-neutral`, `desktop`, `telegram`, κ.λπ.) σε Μνήμες, Γράφο, Bridge Monitor και Ζωντανή Δραστηριότητα, με ένδειξη `applicable_channel` διακριτή από το `origin_channel`.
-2. **Ζωντανή Δραστηριότητα (`Ροή Δραστηριότητας`)**: Χρονολογική ροή έως 300 συμβάντων με ντετερμινιστικά `uid` (χωρίς διπλοεγγραφές στο polling) από `curator_log`, `entity_relationships`, `curator_metrics`, Bridge `candidate_cases`, `followup_events`, `delivery_attempts` και `delivery_receipt_evidence`. Διακρίνει ρητά **«Ιστορικό»** από **«ΝΕΟ»** μετά την έναρξη του polling και προσθέτει incremental γραμμές χωρίς ανακατασκευή των υπολοίπων καρτελών.
+2. **Ζωντανή Δραστηριότητα (`Ροή Δραστηριότητας`)**: Χρονολογική ροή έως 300 συμβάντων με ντετερμινιστικά `uid` (χωρίς διπλοεγγραφές στο polling) από `curator_log`, `entity_relationships`, `curator_metrics`, Bridge `candidate_cases`, `followup_events`, `delivery_attempts` και `delivery_receipt_evidence`. Διακρίνει ρητά **«Ιστορικό»** από **«ΝΕΟ»** μετά την έναρξη του polling και προσθέτει snapshot-based γραμμές χωρίς ανακατασκευή των υπολοίπων καρτελών.
 3. **Επιθεωρητής Ανάκλησης (Memory Recall Inspector)**: Εμφανίζει μόνο πραγματικά αποθηκευμένα δεδομένα schema v3 (`facts.recall_count`, `facts.last_recalled_at`, `recalled_1_hop`, `recalled_2_hop`) και δηλώνει ειλικρινά ποια per-turn πεδία δεν αποθηκεύονται ακόμα.
 4. **Αναβαθμισμένος Γράφος Γνώσης**: Εξερχόμενες vs εισερχόμενες σχέσεις, toggle ιστορικών/ληγμένων σχέσεων, φίλτρο καναλιού, χειροκίνητη εξερεύνηση **1-hop / 2-hop** με επισήμανση διαδρομής (ξεκάθαρα διαχωρισμένη από την πραγματική ανάκληση του agent).
 5. **Έλεγχος Ποιότητας Σχέσεων**: Όλοι οι πραγματικοί μετρητές από `store.py`, ποσοστά μόνο με συμβατό παρονομαστή (`proposed > 0`) με προειδοποίηση μικρού δείγματος, και ημερήσια ιστορική τάση από χρονοσημασμένες εγγραφές `curator_metrics`.

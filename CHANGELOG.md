@@ -9,8 +9,9 @@ First public release candidate covering Phases 1-4.
 - Optional recall trace inspector, per-stage pipeline, observed graph paths and bounded quality metrics; no claim of factual accuracy or internal LLM use.
 - SQLite snapshot-consistent authorization and availability: disabled, awaiting first trace, enabled with traces, disabled with historical traces.
 - Trace references are re-authorized and readable labels resolved at read time. Zero-result metrics are explicitly untracked.
+- Require an authorized, visible non-forgotten source before exposing relationship labels. Reconcile rendered activity and new-event badges against every fresh snapshot, including removals and edits.
 - Setup instructions, MIT license, configurable paired Memory test path and machine-independent public history.
-- Independently reviewed with Memory v0.2.0-rc.2 and Bridge v0.1.0-rc.1: 631 integrated tests passed across the three projects. Release candidate; production observation pending.
+- Independently reviewed with Memory v0.2.0-rc.3 and Bridge v0.1.0-rc.1: 631 integrated tests passed across the three projects. Release candidate; production observation pending.
 
 ## Phase 3 — Live Memory Activity & Owner-wide Visibility (`feat/phase3-live-memory-activity`)
 

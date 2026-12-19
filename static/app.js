@@ -3465,37 +3465,6 @@
     }
   }
 
-  function prependNewActivityItems(newItems) {
-    if (!newItems.length || state.activeTab !== "activity" || state.activitySubTab !== "feed") {
-      return;
-    }
-    const host = dom["act-list"];
-    const f = state.actFilters;
-    const q = foldGreek(f.search).trim();
-    const existingEmpty = host.querySelector(".empty-state");
-    let inserted = 0;
-    const frag = document.createDocumentFragment();
-    for (const item of newItems) {
-      if (!activityItemMatchesFilters(item, f, q)) {
-        continue;
-      }
-      if (host.querySelector(`[data-uid="${CSS.escape(item.uid)}"]`)) {
-        continue;
-      }
-      frag.appendChild(buildActivityRow(item, true));
-      inserted += 1;
-    }
-    if (inserted > 0) {
-      if (existingEmpty) {
-        clearNode(host);
-      }
-      host.insertBefore(frag, host.firstChild);
-      const total = ((state.snapshot && state.snapshot.live_activity) || []).length;
-      const shown = host.querySelectorAll(".act-row").length;
-      dom["act-count"].textContent = `${shown} από ${total} παρατηρήσιμα συμβάντα`;
-    }
-  }
-
   function renderRecallInspector() {
     const kpiHost = dom["recall-kpis"];
     const availHost = dom["recall-availability-body"];
@@ -4424,14 +4393,17 @@
       const data = await resp.json();
       const isInitial = !state.baselineLoaded;
       const incoming = data.live_activity || [];
-      const newlySeen = [];
+      const currentUids = new Set(incoming.map(item => item.uid).filter(Boolean));
+      // Badges describe only the currently authorized and bounded snapshot.
+      for (const uid of state.newActivityUids) {
+        if (!currentUids.has(uid)) state.newActivityUids.delete(uid);
+      }
       for (const item of incoming) {
         if (!item.uid) continue;
         if (!state.seenActivityUids.has(item.uid)) {
           state.seenActivityUids.add(item.uid);
           if (!isInitial) {
             state.newActivityUids.add(item.uid);
-            newlySeen.push(item);
           }
         }
       }
@@ -4442,13 +4414,10 @@
       state.lastRefreshedAt = new Date();
       if (!state.demoMode) {
         state.snapshot = data;
-        if (!isInitial && state.activeTab === "activity" && state.activitySubTab === "feed") {
-          // Incremental update: prepend only newly observed events without wiping scroll/filters.
-          updateBannersAndHeader();
-          prependNewActivityItems(newlySeen);
-        } else {
-          renderAll();
-        }
+        // Reconcile every rendered view with the fresh authorized snapshot, even
+        // when there are no new UIDs. Keep filters and selection state, but never
+        // leave revoked/forgotten or edited row content in the old DOM.
+        renderAll();
       }
     } catch (_) {
       state.staleError = "Αποτυχία σύνδεσης με τον τοπικό εξυπηρετητή Explorer.";

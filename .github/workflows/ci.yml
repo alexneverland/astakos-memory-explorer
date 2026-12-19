@@ -22,7 +22,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: alexneverland/astakos-memory
-          ref: e9fd7afc0e14772dd1d53a8de58556b3b4f215a4
+          ref: 8055b5d87fa2244cff217fb10716747418193057
           path: paired-memory
           persist-credentials: false
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
@@ -34,3 +34,5 @@ jobs:
         env:
           ASTAKOS_MEMORY_REPO: ${{ github.workspace }}/paired-memory
         run: python -m unittest discover -s tests -p "test_*.py" -v
+      - name: Test activity refresh reconciliation
+        run: node --test tests/test_activity_refresh.js

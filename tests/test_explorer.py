@@ -1,4 +1,5 @@
 import hashlib
+from contextlib import closing
 import http.client
 import json
 import os
@@ -959,6 +960,31 @@ class Phase3OwnerWideAndActivityTests(unittest.TestCase):
         h4 = self._make_home({"desktop": {"local": "owner-1"}, "telegram": {"123": "owner-1"}, "whatsapp": {"999": "owner-2"}})
         _, _, scope = server.load_owner_inspection_scope(h4)
         self.assertEqual(scope.verified_channels, frozenset({"desktop", "telegram"}))
+
+    def test_neutral_relationship_requires_authorized_nonforgotten_source(self):
+        home = self._make_home({"desktop": {"local": "owner-1"}, "telegram": {"123": "owner-1"}})
+        _, ctx, _ = server.load_owner_inspection_scope(home)
+        db = home / "astakos_memory" / "astakos_memory.db"
+        _create_schema_v3_db(db, ctx.profile_id)
+        now = "2026-12-18T15:00:00+00:00"
+        for status, channel, owner in [
+            ("active", "whatsapp", "owner-1"),
+            ("forgotten", None, "owner-1"),
+            ("active", None, "other-owner"),
+        ]:
+            with closing(sqlite3.connect(str(db))) as conn:
+                conn.execute("UPDATE facts SET status=?,applicable_channel=?,owner_user_id=? WHERE id='f-active-1'", (status, channel, owner))
+                conn.execute("UPDATE entity_relationships SET subject_name='PRIVATE_REL_SENTINEL' WHERE id='r-pos'")
+                conn.commit()
+            snap = server.home_snapshot(home, now=now)
+            self.assertNotIn("PRIVATE_REL_SENTINEL", json.dumps(snap))
+            self.assertNotIn("r-pos", {r["id"] for r in snap["relations"] + snap["historical_relations"]})
+        # A readable historical source still supports a historical relationship.
+        with closing(sqlite3.connect(str(db))) as conn:
+            conn.execute("UPDATE facts SET status='superseded',applicable_channel=NULL,owner_user_id='owner-1' WHERE id='f-active-1'")
+            conn.commit()
+        snap = server.home_snapshot(home, now=now)
+        self.assertIn("r-pos", {r["id"] for r in snap["historical_relations"]})
 
     def test_owner_wide_unverified_channel_and_forgotten_telegram_redaction(self):
         home = self._make_home({"desktop": {"local": "owner-1"}, "telegram": {"123": "owner-1"}, "whatsapp": {"999": "owner-2"}})
