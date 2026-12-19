@@ -224,7 +224,7 @@
           <button id="recalls-try-demo" type="button" class="btn btn-small btn-secondary">Δοκιμή Συνθετικής Επίδειξης</button>
         </div>
         <p id="recalls-unavailable-text" class="muted-note"></p>
-        <p class="muted-note">Η τηλεμετρία ανάκλησης είναι αυστηρά opt-in (<code>recall_tracing_enabled: false</code> από προεπιλογή στο <code>config.json</code>), αποθηκεύεται σε ξεχωριστή βάση <code>recall_traces.db</code> (έως 500 ίχνη ανά προφίλ) και δεν καταγράφει ποτέ κείμενο ερωτήματος, prompts, περιεχόμενο μνημών ή embeddings.</p>
+        <p class="muted-note">Η τηλεμετρία ανάκλησης είναι αυστηρά opt-in (<code>recall_tracing_enabled: false</code> από προεπιλογή στο <code>config.json</code>), αποθηκεύεται στον προαιρετικό πίνακα <code>recall_traces</code> της <code>astakos_memory.db</code> (έως 500 ίχνη ανά προφίλ) και δεν καταγράφει ποτέ κείμενο ερωτήματος, ονόματα οντοτήτων, prompts, περιεχόμενο μνημών ή embeddings.</p>
       </article>
 
       <article id="recalls-quality-card" class="panel-card">

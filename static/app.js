@@ -617,9 +617,10 @@
         reason: null,
         tracing_enabled_in_config: true,
         db_present: true,
-        schema_version: "1",
+        schema_version: "2",
         retention_cap: 500,
         db_size_bytes: 36864,
+        trace_storage_bytes: 3540,
         excluded_traces_count: 0,
         redacted_items_total: 1,
         score_definitions: {
@@ -646,8 +647,8 @@
               { fact_id: "demo-f4", reason_code: "precision", stage: "gate_select", entity: "Juniper", content_preview: "Juniper does not run on Elm." },
             ],
             traversed_edges: [
-              { rel_id: "demo-r1", source_fact_id: "demo-f1", subject_entity_id: "ent-vortex", object_entity_id: "ent-atlas", subject_name: "Vortex", object_name: "Atlas", predicate: "hosted_on", polarity: "positive", effective_status: "active", direction: "outgoing", hop_depth: 1, stage: "bounded_2hop", selected: true, source_preview: "Το σύστημα Vortex φιλοξενείται στον εξυπηρετητή Atlas στην Αθήνα." },
-              { rel_id: "demo-r2", source_fact_id: "demo-f2", subject_entity_id: "ent-atlas", object_entity_id: "ent-cedar", subject_name: "Atlas", object_name: "Cedar", predicate: "routes_via", polarity: "positive", effective_status: "active", direction: "outgoing", hop_depth: 2, stage: "bounded_2hop", selected: true, source_preview: "Atlas uses gateway Cedar for encrypted tunnel routing." },
+              { rel_id: "demo-r1", source_fact_id: "demo-f1", anchor_fact_id: "demo-f1", target_fact_id: "demo-f2", subject_entity_id: "ent-vortex", object_entity_id: "ent-atlas", subject_name: "Vortex", object_name: "Atlas", predicate: "hosted_on", polarity: "positive", effective_status: "active", direction: "outgoing", hop_depth: 1, stage: "bounded_2hop", stages: ["bounded_2hop"], selected: true, selected_stage: "bounded_2hop", source_preview: "Το σύστημα Vortex φιλοξενείται στον εξυπηρετητή Atlas στην Αθήνα." },
+              { rel_id: "demo-r2", source_fact_id: "demo-f2", anchor_fact_id: "demo-f1", target_fact_id: "demo-f2", subject_entity_id: "ent-atlas", object_entity_id: "ent-cedar", subject_name: "Atlas", object_name: "Cedar", predicate: "routes_via", polarity: "positive", effective_status: "active", direction: "outgoing", hop_depth: 2, stage: "bounded_2hop", stages: ["bounded_2hop"], selected: true, selected_stage: "bounded_2hop", source_preview: "Atlas uses gateway Cedar for encrypted tunnel routing." },
             ],
             selected_facts: [
               { fact_id: "demo-f1", entity: "Vortex", memory_type: "fact", applicable_channel: "", effective_status: "active", content_preview: "Το σύστημα Vortex φιλοξενείται στον εξυπηρετητή Atlas στην Αθήνα." },
@@ -680,7 +681,7 @@
               { fact_id: "demo-f3", reason_code: "below_confidence_floor", stage: "gate_select", entity: "Cedar", content_preview: "Cedar gateway certificate renewal." },
             ],
             traversed_edges: [
-              { rel_id: "demo-r4", source_fact_id: "demo-f5", subject_entity_id: "ent-nimbus", object_entity_id: "ent-vega", subject_name: "Nimbus", object_name: "Vega", predicate: "depends_on", polarity: "positive", effective_status: "active", direction: "outgoing", hop_depth: 1, stage: "structured_1hop", selected: true, source_preview: "Nimbus depends on Vega." },
+              { rel_id: "demo-r4", source_fact_id: "demo-f5", anchor_fact_id: "demo-f5", target_fact_id: "demo-f5", subject_entity_id: "ent-nimbus", object_entity_id: "ent-vega", subject_name: "Nimbus", object_name: "Vega", predicate: "depends_on", polarity: "positive", effective_status: "active", direction: "outgoing", hop_depth: 1, stage: "structured_1hop", stages: ["structured_1hop"], selected: true, selected_stage: "structured_1hop", source_preview: "Nimbus depends on Vega." },
             ],
             selected_facts: [
               { fact_id: "demo-f5", entity: "Nimbus", memory_type: "fact", applicable_channel: "", effective_status: "active", content_preview: "Nimbus depends on Vega." },
@@ -2515,12 +2516,12 @@
       dom["graph-observed-text"].textContent =
         ` Ίχνος ${activeObserved.trace_id} · Αφετηρία: ${startNames.join(", ") || "—"} · Κατεύθυνση: outgoing · Μέγιστο βάθος: ${activeObserved.max_hop}-hop · ${observedEdgeMap.size} παρατηρημένες ακμές (όχι χειροκίνητη εξερεύνηση).`;
       dom["graph-recall-note"].textContent =
-        `Ενεργή παρατηρημένη διαδρομή από recall_traces.db (${activeObserved.trace_id}). Υπογραμμίζονται αποκλειστικά οι εξουσιοδοτημένες σχέσεις που διασχίστηκαν σε αυτή την ανάκληση.`;
+        `Ενεργή παρατηρημένη διαδρομή από τον πίνακα recall_traces (${activeObserved.trace_id}). Υπογραμμίζονται αποκλειστικά οι εξουσιοδοτημένες σχέσεις που διασχίστηκαν σε αυτή την ανάκληση.`;
     } else {
       dom["graph-observed-banner"].hidden = true;
       dom["graph-recall-note"].textContent = traceSnap.status === "ok"
         ? `Πραγματικοί μετρητές: recalled_1_hop=${h1}, recalled_2_hop=${h2}. Επιλέξτε ένα ίχνος στην καρτέλα «Ανακλήσεις Μνήμης» για παρατηρημένη διαδρομή — οι υπόλοιπες επιλογές 1-hop/2-hop είναι χειροκίνητη εξερεύνηση.`
-        : `Πραγματικοί μετρητές agent recall: recalled_1_hop=${h1}, recalled_2_hop=${h2}. Το recall_traces.db είναι απενεργοποιημένο ή μη διαθέσιμο — η προβολή 1-hop/2-hop είναι χειροκίνητη εξερεύνηση αποθηκευμένων σχέσεων.`;
+        : `Πραγματικοί μετρητές agent recall: recalled_1_hop=${h1}, recalled_2_hop=${h2}. Ο πίνακας recall_traces είναι απενεργοποιημένος ή μη διαθέσιμος — η προβολή 1-hop/2-hop είναι χειροκίνητη εξερεύνηση αποθηκευμένων σχέσεων.`;
     }
 
     const layout = computeGraphLayout(model.nodes, model.edges);
@@ -4158,6 +4159,18 @@
         srcBtn.type = "button";
         srcBtn.addEventListener("click", () => jumpToFact(e.source_fact_id));
         ec.appendChild(srcBtn);
+        if (e.anchor_fact_id && e.anchor_fact_id !== e.source_fact_id) {
+          const ancBtn = el("button", "link-btn", `Αφετηρία (anchor): ${e.anchor_preview || e.anchor_fact_id}`);
+          ancBtn.type = "button";
+          ancBtn.addEventListener("click", () => jumpToFact(e.anchor_fact_id));
+          ec.appendChild(ancBtn);
+        }
+        if (e.target_fact_id && e.target_fact_id !== e.source_fact_id && e.target_fact_id !== e.anchor_fact_id) {
+          const tgtBtn = el("button", "link-btn", `Στόχος (target): ${e.target_preview || e.target_fact_id}`);
+          tgtBtn.type = "button";
+          tgtBtn.addEventListener("click", () => jumpToFact(e.target_fact_id));
+          ec.appendChild(tgtBtn);
+        }
         pane.appendChild(ec);
       }
     }
@@ -4268,12 +4281,13 @@
       qualityCard.hidden = true;
       dom["recalls-try-demo"].hidden = state.demoMode;
       const reasonMap = {
-        recall_traces_db_missing: "Η βάση recall_traces.db δεν υπάρχει σε αυτό το προφίλ. Ενεργοποιήστε opt-in με \"recall_tracing_enabled\": true στο config.json για μελλοντική καταγραφή ιχνών.",
-        recall_traces_db_unreadable: "Η βάση recall_traces.db δεν μπόρεσε να ανοιχθεί σε read-only λειτουργία.",
-        unsupported_trace_schema: "Μη υποστηριζόμενο σχήμα recall_traces.db (αναμένεται schema v1).",
+        recall_traces_table_missing: "Ο προαιρετικός πίνακας recall_traces δεν υπάρχει στην astakos_memory.db αυτού του προφίλ. Ενεργοποιήστε opt-in με \"recall_tracing_enabled\": true στο config.json για μελλοντική καταγραφή ιχνών.",
+        recall_traces_db_unreadable: "Η βάση astakos_memory.db δεν μπόρεσε να διαβαστεί για recall_traces σε read-only λειτουργία.",
+        unsupported_trace_schema: "Μη υποστηριζόμενη έκδοση πίνακα recall_traces (αναμένεται schema v2).",
+        unsafe_trace_db_path: "Η διαδρομή της βάσης απορρίφθηκε (symlink / reparse point).",
         missing_owner_or_profile: "Λείπει η ταυτοποίηση τοπικού ιδιοκτήτη ή προφίλ.",
       };
-      dom["recalls-unavailable-text"].textContent = reasonMap[rt ? rt.reason : "recall_traces_db_missing"] || "Μη διαθέσιμη τηλεμετρία.";
+      dom["recalls-unavailable-text"].textContent = reasonMap[rt ? rt.reason : "recall_traces_table_missing"] || "Μη διαθέσιμη τηλεμετρία.";
       dom["rec-count"].textContent = "0 ίχνη ανάκλησης";
       renderRecallDetail(null, rt);
       return;
@@ -4281,7 +4295,7 @@
 
     unavailCard.hidden = true;
     qualityCard.hidden = false;
-    dom["rec-retention-meta"].textContent = `Όριο διατήρησης: ${rt.retention_cap || 500} ίχνη/προφίλ · Μέγεθος: ${formatBytes(rt.db_size_bytes)} · Αποκρύφθηκαν: ${rt.redacted_items_total || 0}`;
+    dom["rec-retention-meta"].textContent = `Όριο διατήρησης: ${rt.retention_cap || 500} ίχνη/προφίλ · Ίχνη: ${formatBytes(rt.trace_storage_bytes)} (DB: ${formatBytes(rt.db_size_bytes)}) · Αποκρύφθηκαν: ${rt.redacted_items_total || 0}`;
 
     const qd = rt.quality_dashboard || {};
     const obs = qd.observation_period;

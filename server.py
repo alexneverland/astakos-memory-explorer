@@ -384,7 +384,7 @@ def build_live_activity(mem_snap: dict, bridge_snap: dict) -> list[dict]:
     items.sort(key=lambda x: str(bridge_reader.parse_instant(x.get("ts")) or datetime.min.replace(tzinfo=timezone.utc)), reverse=True)
     return items[:ACTIVITY_LIMIT]
 
-def snapshot(db, policy, ctx, now=None, *, verified_channels=None):
+def snapshot(db, policy, ctx, now=None, *, verified_channels=None, include_traces_home=None):
     if not ctx.profile_id or not ctx.user_id:
         raise ValueError("Missing local owner scope.")
     start = time.perf_counter()
@@ -639,7 +639,7 @@ def snapshot(db, policy, ctx, now=None, *, verified_channels=None):
             "top_recalled": [_recall_row(f) for f in top_recalled],
         }
 
-        return {
+        result = {
             "schema": 3,
             "scope": scope_desc,
             "verified_channels": list(norm_vchs) if norm_vchs is not None else [],
@@ -661,6 +661,15 @@ def snapshot(db, policy, ctx, now=None, *, verified_channels=None):
             "relationships_truncated": relationships_truncated,
             "duration_ms": round((time.perf_counter() - start) * 1000, 1),
         }
+        if include_traces_home is not None:
+            result["recall_traces"] = recall_trace_reader.recall_traces_snapshot(
+                include_traces_home,
+                result,
+                ctx,
+                verified_channels=norm_vchs,
+                conn=conn,
+            )
+        return result
     finally:
         conn.close()
 
@@ -673,6 +682,7 @@ def home_snapshot(home, now=None):
         ctx,
         now=now,
         verified_channels=scope.verified_channels,
+        include_traces_home=home,
     )
     mem_snap["display_timezone"] = "Europe/Athens"
     mem_snap["bridge"] = bridge_reader.bridge_snapshot(
@@ -681,12 +691,6 @@ def home_snapshot(home, now=None):
         policy,
         ctx,
         now=now or mem_snap["as_of"],
-        verified_channels=scope.verified_channels,
-    )
-    mem_snap["recall_traces"] = recall_trace_reader.recall_traces_snapshot(
-        home,
-        mem_snap,
-        ctx,
         verified_channels=scope.verified_channels,
     )
     mem_snap["live_activity"] = build_live_activity(mem_snap, mem_snap["bridge"])

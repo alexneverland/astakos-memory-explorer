@@ -1,4 +1,4 @@
-"""Astakos Memory Explorer — strictly read-only recall trace reader (schema v1)."""
+"""Astakos Memory Explorer — strictly read-only recall trace reader (in-DB schema v2)."""
 from __future__ import annotations
 
 from collections import Counter
@@ -13,7 +13,8 @@ from typing import Any
 
 import bridge_reader
 
-SUPPORTED_TRACE_SCHEMA = "1"
+SUPPORTED_TRACE_SCHEMA = "2"
+TRACE_SCHEMA_META_KEY = "recall_trace_schema_version"
 TRACE_LIMIT = 500
 RETENTION_CAP = 500
 _REPARSE_FLAG = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
@@ -158,15 +159,21 @@ def _unavailable(
         "redacted_items_total": 0,
         "retention_cap": RETENTION_CAP,
         "db_size_bytes": db_size_bytes,
+        "trace_storage_bytes": 0,
         "duration_ms": round((time.perf_counter() - start) * 1000, 1),
     }
 
 
 def _dedupe_authorized_edges(edges: list[dict[str, Any]]) -> list[dict[str, Any]]:
     merged: list[dict[str, Any]] = []
-    idx_map: dict[tuple[str, int], int] = {}
+    idx_map: dict[tuple[str, int, str, str], int] = {}
     for e in edges:
-        key = (str(e["rel_id"]), int(e["hop_depth"]))
+        key = (
+            str(e["rel_id"]),
+            int(e["hop_depth"]),
+            str(e.get("anchor_fact_id") or ""),
+            str(e.get("target_fact_id") or ""),
+        )
         raw_stages = e.get("stages")
         st_list = [str(s) for s in raw_stages if s] if isinstance(raw_stages, list) else [str(e.get("stage") or "structured_1hop")]
         if key not in idx_map:
@@ -353,115 +360,64 @@ def _compute_quality_dashboard(traces: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
-def recall_traces_snapshot(
-    home: Path,
-    mem_snap: dict[str, Any],
-    ctx: Any,
+def _read_traces_from_conn(
+    conn: sqlite3.Connection,
     *,
-    verified_channels: frozenset[str] | set[str] | None = None,
+    mem_snap: dict[str, Any],
+    owner_id: str,
+    profile_id: str,
+    vchs: frozenset[str] | None,
+    cfg_flag: bool | None,
+    db_size_bytes: int | None,
+    start: float,
 ) -> dict[str, Any]:
-    """Read and live-reauthorize recall traces from recall_traces.db strictly read-only."""
-    start = time.perf_counter()
-    home_path = Path(home)
-    cfg_flag = _read_tracing_config_flag(home_path)
-    db_path = home_path / "astakos_memory" / "recall_traces.db"
-    if _is_unsafe_trace_path(db_path):
+    has_tbl = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='recall_traces'"
+    ).fetchone()
+    if has_tbl is None:
         return _unavailable(
-            "unsafe_trace_db_path",
-            cfg_flag=cfg_flag,
-            db_present=db_path.exists() or db_path.is_symlink(),
-            start=start,
-        )
-    if not db_path.is_file():
-        return _unavailable(
-            "recall_traces_db_missing",
+            "recall_traces_table_missing",
             cfg_flag=cfg_flag,
             db_present=False,
-            start=start,
-        )
-
-    try:
-        db_size_bytes = db_path.stat().st_size
-    except OSError:
-        db_size_bytes = None
-
-    owner_id = str(getattr(ctx, "user_id", "") or "").strip()
-    profile_id = str(getattr(ctx, "profile_id", "") or "").strip()
-    if not owner_id or not profile_id:
-        return _unavailable(
-            "missing_owner_or_profile",
-            cfg_flag=cfg_flag,
-            db_present=True,
             db_size_bytes=db_size_bytes,
             start=start,
         )
 
-    vchs = (
-        frozenset(str(c).strip().lower() for c in verified_channels if str(c).strip())
-        if verified_channels is not None
-        else None
-    )
-
-    conn: sqlite3.Connection | None = None
-    try:
-        uri = f"{db_path.resolve().as_uri()}?mode=ro"
-        conn = sqlite3.connect(uri, uri=True, timeout=1.0, isolation_level=None)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA query_only=ON")
-        conn.execute("PRAGMA trusted_schema=OFF")
-        conn.execute("BEGIN")
-        try:
-            meta_row = conn.execute(
-                "SELECT value FROM schema_meta WHERE key = 'schema_version'"
-            ).fetchone()
-            schema_ver = str(meta_row["value"]) if meta_row and meta_row["value"] is not None else ""
-            if schema_ver != SUPPORTED_TRACE_SCHEMA:
-                return _unavailable(
-                    "unsupported_trace_schema",
-                    cfg_flag=cfg_flag,
-                    db_present=True,
-                    db_size_bytes=db_size_bytes,
-                    schema_version=schema_ver or None,
-                    start=start,
-                )
-
-            foreign_owner_rows = int(conn.execute(
-                "SELECT COUNT(*) FROM recall_traces WHERE profile_id = ? AND owner_user_id != ?",
-                (profile_id, owner_id),
-            ).fetchone()[0])
-            owner_total_rows = int(conn.execute(
-                "SELECT COUNT(*) FROM recall_traces WHERE profile_id = ? AND owner_user_id = ?",
-                (profile_id, owner_id),
-            ).fetchone()[0])
-            truncated = owner_total_rows > TRACE_LIMIT
-            rows = conn.execute(
-                """
-                SELECT * FROM recall_traces
-                WHERE profile_id = ? AND owner_user_id = ?
-                ORDER BY seq DESC
-                LIMIT ?
-                """,
-                (profile_id, owner_id, TRACE_LIMIT),
-            ).fetchall()
-        finally:
-            try:
-                conn.execute("ROLLBACK")
-            except Exception:
-                pass
-    except sqlite3.Error:
+    meta_row = conn.execute(
+        "SELECT value FROM schema_meta WHERE key = ?",
+        (TRACE_SCHEMA_META_KEY,),
+    ).fetchone()
+    schema_ver = str(meta_row[0]) if meta_row and meta_row[0] is not None else ""
+    if schema_ver != SUPPORTED_TRACE_SCHEMA:
         return _unavailable(
-            "recall_traces_db_unreadable",
+            "unsupported_trace_schema",
             cfg_flag=cfg_flag,
             db_present=True,
             db_size_bytes=db_size_bytes,
+            schema_version=schema_ver or None,
             start=start,
         )
-    finally:
-        if conn is not None:
-            try:
-                conn.close()
-            except Exception:
-                pass
+
+    foreign_owner_rows = int(conn.execute(
+        "SELECT COUNT(*) FROM recall_traces WHERE profile_id = ? AND owner_user_id != ?",
+        (profile_id, owner_id),
+    ).fetchone()[0])
+    stats_row = conn.execute(
+        "SELECT COUNT(*), COALESCE(SUM(payload_bytes), 0) FROM recall_traces WHERE profile_id = ? AND owner_user_id = ?",
+        (profile_id, owner_id),
+    ).fetchone()
+    owner_total_rows = int(stats_row[0])
+    trace_storage_bytes = int(stats_row[1])
+    truncated = owner_total_rows > TRACE_LIMIT
+    rows = conn.execute(
+        """
+        SELECT * FROM recall_traces
+        WHERE profile_id = ? AND owner_user_id = ?
+        ORDER BY seq DESC
+        LIMIT ?
+        """,
+        (profile_id, owner_id, TRACE_LIMIT),
+    ).fetchall()
 
     auth_facts: dict[str, dict[str, Any]] = {
         str(f["id"]): f for f in (mem_snap.get("facts") or []) if f.get("id")
@@ -576,9 +532,19 @@ def recall_traces_snapshot(
                 continue
             rid = str(e.get("rel_id") or "")
             sfid = str(e.get("source_fact_id") or "")
+            afid = str(e.get("anchor_fact_id") or "")
+            tfid = str(e.get("target_fact_id") or "")
             rel = auth_rels.get(rid)
             sfact = auth_facts.get(sfid)
-            if rel is None or sfact is None:
+            afact = auth_facts.get(afid) if afid else None
+            tfact = auth_facts.get(tfid) if tfid else None
+            # Fail-closed: require live authorized relationship, source fact, and any recorded anchor/target fact.
+            if (
+                rel is None
+                or sfact is None
+                or (afid and afact is None)
+                or (tfid and tfact is None)
+            ):
                 trace_redacted += 1
                 continue
             raw_stages = e.get("stages")
@@ -586,11 +552,16 @@ def recall_traces_snapshot(
             edges_raw_auth.append({
                 "rel_id": rid,
                 "source_fact_id": sfid,
-                "subject_entity_id": str(rel.get("subject_entity_id") or e.get("subject_entity_id") or ""),
-                "object_entity_id": str(rel.get("object_entity_id") or e.get("object_entity_id") or ""),
+                "anchor_fact_id": afid,
+                "anchor_preview": _preview(afact.get("content"), 90) if afact is not None else "",
+                "target_fact_id": tfid,
+                "target_preview": _preview(tfact.get("content"), 90) if tfact is not None else "",
+                # All readable labels resolved strictly at read time from live authorized relationship row.
+                "subject_entity_id": str(rel.get("subject_entity_id") or ""),
+                "object_entity_id": str(rel.get("object_entity_id") or ""),
                 "subject_name": str(rel.get("subject_name") or ""),
                 "object_name": str(rel.get("object_name") or ""),
-                "predicate": str(rel.get("predicate") or e.get("predicate") or ""),
+                "predicate": str(rel.get("predicate") or ""),
                 "polarity": str(rel.get("polarity") or "positive"),
                 "effective_status": str(rel.get("effective_status") or rel.get("status") or "active"),
                 "direction": "incoming" if e.get("direction") == "incoming" else "outgoing",
@@ -675,8 +646,120 @@ def recall_traces_snapshot(
         "redacted_items_total": redacted_items_total,
         "retention_cap": RETENTION_CAP,
         "db_size_bytes": db_size_bytes,
+        "trace_storage_bytes": trace_storage_bytes,
         "duration_ms": round((time.perf_counter() - start) * 1000, 1),
     }
+
+
+def recall_traces_snapshot(
+    home: Path,
+    mem_snap: dict[str, Any],
+    ctx: Any,
+    *,
+    verified_channels: frozenset[str] | set[str] | None = None,
+    conn: sqlite3.Connection | None = None,
+) -> dict[str, Any]:
+    """Read and live-reauthorize recall traces from optional table inside astakos_memory.db (read-only)."""
+    start = time.perf_counter()
+    home_path = Path(home)
+    cfg_flag = _read_tracing_config_flag(home_path)
+    db_path = home_path / "astakos_memory" / "astakos_memory.db"
+    if _is_unsafe_trace_path(db_path):
+        return _unavailable(
+            "unsafe_trace_db_path",
+            cfg_flag=cfg_flag,
+            db_present=db_path.exists() or db_path.is_symlink(),
+            start=start,
+        )
+    if conn is None and not db_path.is_file():
+        return _unavailable(
+            "recall_traces_table_missing",
+            cfg_flag=cfg_flag,
+            db_present=False,
+            start=start,
+        )
+
+    try:
+        db_size_bytes = db_path.stat().st_size if db_path.is_file() else None
+    except OSError:
+        db_size_bytes = None
+
+    owner_id = str(getattr(ctx, "user_id", "") or "").strip()
+    profile_id = str(getattr(ctx, "profile_id", "") or "").strip()
+    if not owner_id or not profile_id:
+        return _unavailable(
+            "missing_owner_or_profile",
+            cfg_flag=cfg_flag,
+            db_present=db_path.is_file(),
+            db_size_bytes=db_size_bytes,
+            start=start,
+        )
+
+    vchs = (
+        frozenset(str(c).strip().lower() for c in verified_channels if str(c).strip())
+        if verified_channels is not None
+        else None
+    )
+
+    if conn is not None:
+        try:
+            return _read_traces_from_conn(
+                conn,
+                mem_snap=mem_snap,
+                owner_id=owner_id,
+                profile_id=profile_id,
+                vchs=vchs,
+                cfg_flag=cfg_flag,
+                db_size_bytes=db_size_bytes,
+                start=start,
+            )
+        except sqlite3.Error:
+            return _unavailable(
+                "recall_traces_db_unreadable",
+                cfg_flag=cfg_flag,
+                db_present=db_path.is_file(),
+                db_size_bytes=db_size_bytes,
+                start=start,
+            )
+
+    local_conn: sqlite3.Connection | None = None
+    try:
+        uri = f"{db_path.resolve().as_uri()}?mode=ro"
+        local_conn = sqlite3.connect(uri, uri=True, timeout=1.0, isolation_level=None)
+        local_conn.row_factory = sqlite3.Row
+        local_conn.execute("PRAGMA query_only=ON")
+        local_conn.execute("PRAGMA trusted_schema=OFF")
+        local_conn.execute("BEGIN")
+        try:
+            return _read_traces_from_conn(
+                local_conn,
+                mem_snap=mem_snap,
+                owner_id=owner_id,
+                profile_id=profile_id,
+                vchs=vchs,
+                cfg_flag=cfg_flag,
+                db_size_bytes=db_size_bytes,
+                start=start,
+            )
+        finally:
+            try:
+                local_conn.execute("ROLLBACK")
+            except Exception:
+                pass
+    except sqlite3.Error:
+        return _unavailable(
+            "recall_traces_db_unreadable",
+            cfg_flag=cfg_flag,
+            db_present=True,
+            db_size_bytes=db_size_bytes,
+            start=start,
+        )
+    finally:
+        if local_conn is not None:
+            try:
+                local_conn.close()
+            except Exception:
+                pass
 
 
 def safe_check_summary(trace_snap: dict[str, Any]) -> dict[str, Any]:
@@ -697,4 +780,5 @@ def safe_check_summary(trace_snap: dict[str, Any]) -> dict[str, Any]:
         "median_latency_ms": lat.get("median"),
         "p95_latency_ms": lat.get("p95"),
         "db_size_bytes": trace_snap.get("db_size_bytes"),
+        "trace_storage_bytes": trace_snap.get("trace_storage_bytes", 0),
     }

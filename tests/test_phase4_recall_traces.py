@@ -22,14 +22,14 @@ MEMORY_REPO = Path(os.environ.get("ASTAKOS_MEMORY_REPO", str(ROOT.parent / "asta
 AUTHZ_PATH = MEMORY_REPO / "astakos_memory" / "authz.py"
 
 
-def _seed_trace_db(db_path: Path, rows: list[dict], *, schema_version: str = "1") -> None:
+def _seed_trace_db(db_path: Path, rows: list[dict], *, schema_version: str = "2") -> None:
     db_path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(db_path))
     try:
         conn.executescript(
             """
-            CREATE TABLE schema_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-            CREATE TABLE recall_traces (
+            CREATE TABLE IF NOT EXISTS schema_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS recall_traces (
                 seq INTEGER PRIMARY KEY AUTOINCREMENT,
                 trace_id TEXT NOT NULL UNIQUE,
                 ts_utc TEXT NOT NULL,
@@ -55,7 +55,8 @@ def _seed_trace_db(db_path: Path, rows: list[dict], *, schema_version: str = "1"
             );
             """
         )
-        conn.execute("INSERT INTO schema_meta(key, value) VALUES ('schema_version', ?)", (schema_version,))
+        conn.execute("INSERT OR REPLACE INTO schema_meta(key, value) VALUES ('schema_version', '3')")
+        conn.execute("INSERT OR REPLACE INTO schema_meta(key, value) VALUES ('recall_trace_schema_version', ?)", (schema_version,))
         for r in rows:
             conn.execute(
                 """
@@ -126,10 +127,10 @@ class Phase4RecallTraceExplorerTests(unittest.TestCase):
             home, mem_snap, self._ctx(prof), verified_channels={"desktop", "telegram"}
         )
         self.assertEqual(res["status"], "unavailable")
-        self.assertEqual(res["reason"], "recall_traces_db_missing")
+        self.assertEqual(res["reason"], "recall_traces_table_missing")
         self.assertIs(res["tracing_enabled_in_config"], True)
 
-        db = home / "astakos_memory" / "recall_traces.db"
+        db = home / "astakos_memory" / "astakos_memory.db"
         db.write_bytes(b"corrupted garbage")
         res2 = recall_trace_reader.recall_traces_snapshot(
             home, mem_snap, self._ctx(prof), verified_channels={"desktop", "telegram"}
@@ -147,7 +148,7 @@ class Phase4RecallTraceExplorerTests(unittest.TestCase):
 
     def test_owner_profile_channel_isolation_and_live_redaction(self) -> None:
         home, prof = self._setup_home()
-        db = home / "astakos_memory" / "recall_traces.db"
+        db = home / "astakos_memory" / "astakos_memory.db"
         mem_snap = {
             "facts": [
                 {
@@ -192,8 +193,8 @@ class Phase4RecallTraceExplorerTests(unittest.TestCase):
                         {"fact_id": "", "reason_code": "bounded_no_paths", "stage": "bounded_1hop"},
                     ],
                     "traversed_edges": [
-                        {"rel_id": "rel-ok", "source_fact_id": "fact-ok", "subject_entity_id": "e-vortex", "object_entity_id": "e-atlas", "predicate": "hosted_on", "direction": "outgoing", "hop_depth": 1, "stage": "structured_1hop", "selected": True},
-                        {"rel_id": "rel-secret", "source_fact_id": "fact-forgotten", "subject_entity_id": "e-secret", "object_entity_id": "e-leak", "predicate": "secret_edge", "direction": "outgoing", "hop_depth": 2, "stage": "bounded_2hop", "selected": True},
+                        {"rel_id": "rel-ok", "source_fact_id": "fact-ok", "anchor_fact_id": "fact-ok", "target_fact_id": "fact-ok", "direction": "outgoing", "hop_depth": 1, "stage": "structured_1hop", "selected": True},
+                        {"rel_id": "rel-secret", "source_fact_id": "fact-forgotten", "anchor_fact_id": "fact-forgotten", "target_fact_id": "fact-forgotten", "direction": "outgoing", "hop_depth": 2, "stage": "bounded_2hop", "selected": True},
                     ],
                     "selected_fact_ids": ["fact-ok", "fact-forgotten"],
                     "hop_1_count": 1,
@@ -361,7 +362,7 @@ class Phase4RecallTraceExplorerTests(unittest.TestCase):
 
     def test_redacted_selection_distinguished_from_genuine_zero_result_with_exact_denominator(self) -> None:
         home, prof = self._setup_home()
-        db = home / "astakos_memory" / "recall_traces.db"
+        db = home / "astakos_memory" / "astakos_memory.db"
         mem_snap = {
             "facts": [
                 {"id": "f-live", "entity": "Alpha", "memory_type": "fact", "applicable_channel": "", "effective_status": "active", "content": "Live fact."}
@@ -409,7 +410,7 @@ class Phase4RecallTraceExplorerTests(unittest.TestCase):
 
     def test_deduplicated_edges_aborted_overflow_and_rescued_rejections_in_quality_dashboard(self) -> None:
         home, prof = self._setup_home()
-        db = home / "astakos_memory" / "recall_traces.db"
+        db = home / "astakos_memory" / "astakos_memory.db"
         mem_snap = {
             "facts": [
                 {"id": "f1", "entity": "Vortex", "memory_type": "fact", "applicable_channel": "", "effective_status": "active", "content": "Vortex hosted on Atlas."},
@@ -428,9 +429,9 @@ class Phase4RecallTraceExplorerTests(unittest.TestCase):
                     "trace_id": "rt-dup-legacy", "ts_utc": "2026-12-18T11:00:00+00:00",
                     "profile_id": prof, "owner_user_id": "owner1", "authorized_channel": "desktop",
                     "traversed_edges": [
-                        {"rel_id": "r1", "source_fact_id": "f1", "subject_entity_id": "e-v", "object_entity_id": "e-a", "predicate": "hosted_on", "direction": "outgoing", "hop_depth": 1, "stage": "structured_1hop", "selected": False},
-                        {"rel_id": "r1", "source_fact_id": "f1", "subject_entity_id": "e-v", "object_entity_id": "e-a", "predicate": "hosted_on", "direction": "outgoing", "hop_depth": 1, "stage": "bounded_2hop", "selected": True},
-                        {"rel_id": "r2", "source_fact_id": "f2", "subject_entity_id": "e-a", "object_entity_id": "e-c", "predicate": "uses", "direction": "outgoing", "hop_depth": 2, "stage": "bounded_2hop", "selected": False},
+                        {"rel_id": "r1", "source_fact_id": "f1", "anchor_fact_id": "f1", "target_fact_id": "f2", "direction": "outgoing", "hop_depth": 1, "stage": "structured_1hop", "selected": False},
+                        {"rel_id": "r1", "source_fact_id": "f1", "anchor_fact_id": "f1", "target_fact_id": "f2", "direction": "outgoing", "hop_depth": 1, "stage": "bounded_2hop", "selected": True},
+                        {"rel_id": "r2", "source_fact_id": "f2", "anchor_fact_id": "f1", "target_fact_id": "f2", "direction": "outgoing", "hop_depth": 2, "stage": "bounded_2hop", "selected": False},
                     ],
                     "rejections": [
                         {"fact_id": "f1", "reason_code": "precision", "stage": "direct_rescued_by_bridge", "rescued": True},
@@ -468,7 +469,7 @@ class Phase4RecallTraceExplorerTests(unittest.TestCase):
 
     def test_over_500_owner_rows_reports_truncated_not_foreign_owner(self) -> None:
         home, prof = self._setup_home()
-        db = home / "astakos_memory" / "recall_traces.db"
+        db = home / "astakos_memory" / "astakos_memory.db"
         rows = [
             {
                 "trace_id": f"rt-o-{i}", "ts_utc": "2026-12-18T12:00:00+00:00",
@@ -497,7 +498,7 @@ class Phase4RecallTraceExplorerTests(unittest.TestCase):
         import os, subprocess
         home, prof = self._setup_home()
         junc_target = self._setup_home()[0] / "astakos_memory"
-        _seed_trace_db(junc_target / "recall_traces.db", [])
+        _seed_trace_db(junc_target / "astakos_memory.db", [])
 
         alt_home = Path(tempfile.mkdtemp())
         self.addCleanup(lambda: shutil.rmtree(alt_home, ignore_errors=True))
@@ -509,6 +510,141 @@ class Phase4RecallTraceExplorerTests(unittest.TestCase):
         )
         self.assertEqual(res["status"], "unavailable")
         self.assertEqual(res["reason"], "unsafe_trace_db_path")
+
+    def test_codex_in_db_v2_opaque_edges_and_anchor_target_redaction(self) -> None:
+        home, prof = self._setup_home()
+        mem_db = home / "astakos_memory" / "astakos_memory.db"
+        conn = sqlite3.connect(str(mem_db))
+        try:
+            conn.executescript(
+                """
+                CREATE TABLE schema_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+                CREATE TABLE recall_traces (
+                    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+                    trace_id TEXT NOT NULL UNIQUE,
+                    ts_utc TEXT NOT NULL,
+                    profile_id TEXT NOT NULL,
+                    owner_user_id TEXT NOT NULL DEFAULT '',
+                    authorized_channel TEXT NOT NULL DEFAULT '',
+                    session_scoped INTEGER NOT NULL DEFAULT 0,
+                    entry_point TEXT NOT NULL,
+                    scoring_version TEXT NOT NULL DEFAULT 'hybrid_v1',
+                    strategies_json TEXT NOT NULL,
+                    candidates_json TEXT NOT NULL,
+                    rejections_json TEXT NOT NULL,
+                    traversed_edges_json TEXT NOT NULL,
+                    selected_fact_ids_json TEXT NOT NULL,
+                    hop_1_count INTEGER NOT NULL DEFAULT 0,
+                    hop_2_count INTEGER NOT NULL DEFAULT 0,
+                    max_hop INTEGER NOT NULL DEFAULT 0,
+                    context_inclusion TEXT,
+                    stage_timings_ms_json TEXT NOT NULL,
+                    total_latency_ms REAL NOT NULL,
+                    redacted_fact_count INTEGER NOT NULL DEFAULT 0,
+                    payload_bytes INTEGER NOT NULL DEFAULT 0
+                );
+                """
+            )
+            conn.execute("INSERT INTO schema_meta(key, value) VALUES ('schema_version', '3')")
+            conn.execute("INSERT INTO schema_meta(key, value) VALUES ('recall_trace_schema_version', '2')")
+            # Opaque-only edge entries: NO subject_entity_id, object_entity_id, or predicate in DB!
+            opaque_edges = [
+                {
+                    "rel_id": "r-vortex",
+                    "source_fact_id": "f-vortex",
+                    "anchor_fact_id": "f-vortex",
+                    "target_fact_id": "f-cedar",
+                    "direction": "outgoing",
+                    "hop_depth": 1,
+                    "stage": "structured_1hop",
+                    "stages": ["structured_1hop"],
+                    "selected": True,
+                    "selected_stage": "structured_1hop",
+                },
+                {
+                    "rel_id": "r-nimbus",
+                    "source_fact_id": "f-nimbus",
+                    "anchor_fact_id": "f-nimbus",
+                    "target_fact_id": "f-cedar",
+                    "direction": "outgoing",
+                    "hop_depth": 1,
+                    "stage": "structured_1hop",
+                    "stages": ["structured_1hop"],
+                    "selected": False,
+                    "selected_stage": None,
+                },
+                {
+                    "rel_id": "r-vortex",
+                    "source_fact_id": "f-vortex",
+                    "anchor_fact_id": "f-vortex",
+                    "target_fact_id": "f-hidden",
+                    "direction": "outgoing",
+                    "hop_depth": 1,
+                    "stage": "structured_1hop",
+                    "stages": ["structured_1hop"],
+                    "selected": False,
+                    "selected_stage": None,
+                },
+            ]
+            conn.execute(
+                """
+                INSERT INTO recall_traces (
+                    trace_id, ts_utc, profile_id, owner_user_id, authorized_channel,
+                    session_scoped, entry_point, scoring_version, strategies_json,
+                    candidates_json, rejections_json, traversed_edges_json,
+                    selected_fact_ids_json, hop_1_count, hop_2_count, max_hop,
+                    context_inclusion, stage_timings_ms_json, total_latency_ms,
+                    redacted_fact_count, payload_bytes
+                ) VALUES (?, ?, ?, ?, ?, 0, 'prefetch', 'hybrid_v1', ?, ?, ?, ?, ?, 2, 0, 1, 'prefetch_injected', ?, 12.0, 0, 300)
+                """,
+                (
+                    "rt-v2-vnc",
+                    "2026-12-18T12:00:00+00:00",
+                    prof,
+                    "owner1",
+                    "desktop",
+                    json.dumps(["dense", "fts5", "hybrid", "structured_1hop"]),
+                    json.dumps([]),
+                    json.dumps([]),
+                    json.dumps(opaque_edges),
+                    json.dumps(["f-vortex", "f-cedar"]),
+                    json.dumps({"query_prep_ms": 2.0, "dense_fts_ms": 1.0}),
+                ),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+        mem_snap = {
+            "facts": [
+                {"id": "f-vortex", "entity": "Vortex", "memory_type": "fact", "applicable_channel": "", "effective_status": "active", "content": "Vortex hosted on Cedar."},
+                {"id": "f-nimbus", "entity": "Nimbus", "memory_type": "fact", "applicable_channel": "", "effective_status": "active", "content": "Nimbus hosted on Cedar."},
+                {"id": "f-cedar", "entity": "Cedar", "memory_type": "fact", "applicable_channel": "", "effective_status": "active", "content": "Cedar SSH 2222."},
+            ],
+            "relations": [
+                {"id": "r-vortex", "source_fact_id": "f-vortex", "subject_entity_id": "vortex", "object_entity_id": "cedar", "subject_name": "Vortex", "object_name": "Cedar", "predicate": "hosted_on", "polarity": "positive", "effective_status": "active"},
+                {"id": "r-nimbus", "source_fact_id": "f-nimbus", "subject_entity_id": "nimbus", "object_entity_id": "cedar", "subject_name": "Nimbus", "object_name": "Cedar", "predicate": "hosted_on", "polarity": "positive", "effective_status": "active"},
+            ],
+            "historical_relations": [],
+        }
+        snap = recall_trace_reader.recall_traces_snapshot(
+            home, mem_snap, self._ctx(prof), verified_channels={"desktop", "telegram"}
+        )
+        self.assertEqual(snap["status"], "ok")
+        self.assertEqual(snap["schema_version"], "2")
+        self.assertEqual(snap["trace_storage_bytes"], 300)
+        tr = snap["traces"][0]
+        # f-hidden target edge MUST be redacted; Vortex->Cedar & Nimbus->Cedar survive
+        self.assertEqual(len(tr["traversed_edges"]), 2)
+        self.assertEqual(tr["redacted_items_count"], 1)
+        by_rel = {e["rel_id"]: e for e in tr["traversed_edges"]}
+        self.assertTrue(by_rel["r-vortex"]["selected"])
+        self.assertEqual(by_rel["r-vortex"]["subject_name"], "Vortex")
+        self.assertEqual(by_rel["r-vortex"]["predicate"], "hosted_on")
+        self.assertEqual(by_rel["r-vortex"]["anchor_fact_id"], "f-vortex")
+        self.assertEqual(by_rel["r-vortex"]["target_fact_id"], "f-cedar")
+        self.assertFalse(by_rel["r-nimbus"]["selected"])
+        self.assertEqual(by_rel["r-nimbus"]["subject_name"], "Nimbus")
 
 
 if __name__ == "__main__":
