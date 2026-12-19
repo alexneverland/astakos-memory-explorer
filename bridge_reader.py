@@ -25,6 +25,7 @@ OPEN_STATUSES = frozenset(
 TERMINAL_STATUSES = frozenset({"completed", "cancelled", "expired"})
 ALLOWED_VISIBILITIES = frozenset({"global", "user_private"})
 ALLOWED_CHANNELS = frozenset({"telegram", "whatsapp"})
+KNOWN_APPLICABLE_CHANNELS = frozenset({"telegram", "whatsapp", "desktop", "discord", "slack", "signal"})
 RECONCILIATION_EVENTS = frozenset({
     "REBOUND_UPDATE",
     "REBOUND_MERGE",
@@ -603,6 +604,8 @@ def _lookup_additional_authorized_facts(
     ctx: Any,
     fact_ids: set[str],
     now_dt: datetime,
+    *,
+    verified_channels: tuple[str, ...] | None = None,
 ) -> dict[str, dict[str, Any]]:
     """Targeted read-only lookup when the main Memory snapshot was truncated."""
     if not fact_ids:
@@ -615,20 +618,37 @@ def _lookup_additional_authorized_facts(
     try:
         conn.execute("PRAGMA query_only=ON")
         conn.execute("PRAGMA trusted_schema=OFF")
-        where, args = policy["sql_retrieval_filter"](ctx, alias="f")
+        if verified_channels is not None:
+            id_sql, id_args = policy["sql_read_filter"](ctx, alias="f")
+            if verified_channels:
+                cph = ",".join("?" for _ in verified_channels)
+                where = f"({id_sql}) AND (COALESCE(TRIM(f.applicable_channel), '') = '' OR LOWER(TRIM(f.applicable_channel)) IN ({cph}))"
+                args = (*id_args, *verified_channels)
+            else:
+                where = f"({id_sql}) AND COALESCE(TRIM(f.applicable_channel), '') = ''"
+                args = id_args
+        else:
+            where, args = policy["sql_retrieval_filter"](ctx, alias="f")
         result: dict[str, dict[str, Any]] = {}
         ids_list = sorted(fact_ids)
         for offset in range(0, len(ids_list), 200):
             chunk = ids_list[offset : offset + 200]
             placeholders = ",".join("?" for _ in chunk)
             for row in conn.execute(
-                f"SELECT id, entity, attribute, slot_key, content, status, revision, "
+                f"SELECT id, profile_id, owner_user_id, visibility, scope, session_id, applicable_channel, "
+                f"entity, attribute, slot_key, content, status, revision, "
                 f"valid_from, valid_until, superseded_by "
                 f"FROM facts f WHERE ({where}) AND status IN ('active','superseded','archived') "
                 f"AND f.id IN ({placeholders})",
                 (*args, *chunk),
             ):
                 item = dict(row)
+                ok_read, _ = policy["can_read_fact"](ctx, item)
+                if not ok_read:
+                    continue
+                app_ch = str(item.get("applicable_channel") or "").strip().lower()
+                if verified_channels is not None and app_ch and app_ch not in verified_channels:
+                    continue
                 item["effective_status"] = _effective_memory_status(item, now_dt)
                 result[item["id"]] = item
         return result
@@ -716,6 +736,8 @@ def bridge_snapshot(
     policy: dict[str, Any],
     ctx: Any,
     now: str | None = None,
+    *,
+    verified_channels: tuple[str, ...] | frozenset[str] | set[str] | None = None,
 ) -> dict[str, Any]:
     """Read an independent, fail-closed snapshot of Bridge schema v6."""
     start = time.perf_counter()
@@ -723,6 +745,13 @@ def bridge_snapshot(
     now_iso = now or datetime.now(timezone.utc).isoformat()
     now_dt = parse_instant(now_iso) or datetime.now(timezone.utc)
     now_athens = now_dt.astimezone(athens_tz()).isoformat()
+    norm_vchs: tuple[str, ...] | None = None
+    if verified_channels is not None:
+        norm_vchs = tuple(sorted({
+            str(ch).strip().lower() for ch in verified_channels
+            if isinstance(ch, str) and str(ch).strip().lower() in KNOWN_APPLICABLE_CHANNELS
+        }))
+    vch_set = set(norm_vchs) if norm_vchs is not None else set()
 
     if not getattr(ctx, "profile_id", "") or not getattr(ctx, "user_id", ""):
         return {
@@ -771,11 +800,21 @@ def bridge_snapshot(
 
         quick_check = str(conn.execute("PRAGMA quick_check").fetchone()[0])
 
-        # Strict fail-closed owner/profile/visibility/channel-neutral filter.
-        # Channel-restricted followups (applicable_channel != NULL/empty) are excluded because
-        # the standalone Explorer is NOT an attested messaging channel.
+        # Strict fail-closed owner/profile/visibility filter.
+        # In channel-neutral mode (norm_vchs is None), restricted followups are excluded.
+        # In owner-wide inspection mode, only channels explicitly verified for this owner
+        # in owner-links.json are permitted — foreign owners, other profiles, sessions, and
+        # unverified channels remain strictly excluded.
+        if norm_vchs:
+            cph = ",".join("?" for _ in norm_vchs)
+            ch_sql = f"(COALESCE(TRIM(applicable_channel), '') = '' OR LOWER(TRIM(applicable_channel)) IN ({cph}))"
+            ch_args: tuple[Any, ...] = norm_vchs
+        else:
+            ch_sql = "COALESCE(TRIM(applicable_channel), '') = ''"
+            ch_args = ()
+
         raw_fu_rows = conn.execute(
-            """
+            f"""
             SELECT id, profile_id, owner_user_id, visibility, origin_channel, applicable_channel,
                    delivery_channel, root_fact_id, bound_fact_id, bound_revision, bound_slot_key,
                    bound_content_sha256, bound_valid_from_utc, bound_valid_until_utc,
@@ -789,21 +828,26 @@ def bridge_snapshot(
             WHERE profile_id = ?
               AND owner_user_id = ?
               AND visibility IN ('global', 'user_private')
-              AND COALESCE(TRIM(applicable_channel), '') = ''
+              AND {ch_sql}
             ORDER BY updated_at_utc DESC, id ASC
             LIMIT ?
             """,
-            (ctx.profile_id, ctx.user_id, FOLLOWUP_LIMIT + 1),
+            (ctx.profile_id, ctx.user_id, *ch_args, FOLLOWUP_LIMIT + 1),
         ).fetchall()
 
         followups_truncated = len(raw_fu_rows) > FOLLOWUP_LIMIT
-        raw_fus = [
-            dict(r) for r in raw_fu_rows[:FOLLOWUP_LIMIT]
-            if r["profile_id"] == ctx.profile_id
-            and r["owner_user_id"] == ctx.user_id
-            and r["visibility"] in ALLOWED_VISIBILITIES
-            and not str(r["applicable_channel"] or "").strip()
-        ]
+        raw_fus = []
+        for r in raw_fu_rows[:FOLLOWUP_LIMIT]:
+            app_ch = str(r["applicable_channel"] or "").strip().lower()
+            if (
+                r["profile_id"] != ctx.profile_id
+                or r["owner_user_id"] != ctx.user_id
+                or r["visibility"] not in ALLOWED_VISIBILITIES
+            ):
+                continue
+            if app_ch and (norm_vchs is None or app_ch not in vch_set):
+                continue
+            raw_fus.append(dict(r))
         fu_ids = [r["id"] for r in raw_fus]
         fu_id_set = set(fu_ids)
 
@@ -876,7 +920,11 @@ def bridge_snapshot(
                 if fid and fid not in auth_facts:
                     needed.add(fid)
             if needed:
-                auth_facts.update(_lookup_additional_authorized_facts(home, policy, ctx, needed, now_dt))
+                auth_facts.update(
+                    _lookup_additional_authorized_facts(
+                        home, policy, ctx, needed, now_dt, verified_channels=norm_vchs,
+                    )
+                )
 
         # Pending restore divergence state per authorized followup (computed over all restore events).
         restore_pending_ids: set[str] = set()
@@ -1006,6 +1054,7 @@ def bridge_snapshot(
 
         # Candidate cases linked to authorized followups (only when verified config supplies scope_id).
         candidate_by_fu: dict[str, dict[str, Any]] = {}
+        recent_candidates: list[dict[str, Any]] = []
         candidate_diag: dict[str, Any] = {"available": False, "reason": "bridge_config_unavailable"}
         operational_mode: dict[str, Any] = {"available": False, "reason": "bridge_config_unavailable"}
         review_telemetry: dict[str, Any] = {"available": False, "reason": "bridge_config_unavailable"}
@@ -1055,6 +1104,30 @@ def bridge_snapshot(
                             "created_at": to_athens_iso(crow["created_at"]),
                             "updated_at": to_athens_iso(crow["updated_at"]),
                         }
+
+            # Bounded recent candidate cases for Live Activity (safe metadata only, zero prose).
+            for rcrow in conn.execute(
+                "SELECT id, source_fact_id, decision, reason, category, trigger_kind, "
+                "state_version, followup_id, created_at, updated_at "
+                "FROM candidate_cases WHERE scope = ? "
+                "ORDER BY updated_at DESC, id ASC LIMIT 100",
+                (scope_id,),
+            ):
+                rc_fid = rcrow["followup_id"]
+                rc_sfid = rcrow["source_fact_id"]
+                recent_candidates.append({
+                    "id": rcrow["id"],
+                    "decision": rcrow["decision"],
+                    "reason": _clean_text(rcrow["reason"], redact_fn, max_len=120),
+                    "category": rcrow["category"] or "",
+                    "trigger_kind": rcrow["trigger_kind"] or "",
+                    "state_version": int(rcrow["state_version"] or 1),
+                    "followup_id": rc_fid if (rc_fid and rc_fid in fu_id_set) else None,
+                    "source_fact_id": rc_sfid if (rc_sfid and rc_sfid in auth_facts) else None,
+                    "source_authorized": bool(rc_sfid and rc_sfid in auth_facts),
+                    "created_at": to_athens_iso(rcrow["created_at"]),
+                    "updated_at": to_athens_iso(rcrow["updated_at"]),
+                })
 
             # Read kv entries strictly server-side; NEVER expose raw tokens, nonces, or hashes.
             m5_raw = conn.execute("SELECT v FROM kv WHERE k = ?", (cfg["_policy_kv_key"],)).fetchone()
@@ -1187,6 +1260,7 @@ def bridge_snapshot(
 
         # Build sanitized followup objects with strict source-fact fail-closed redaction.
         status_counts: dict[str, int] = {}
+        channel_counts: dict[str, int] = {}
         followups_out: list[dict[str, Any]] = []
         upcoming_actions: list[dict[str, Any]] = []
         source_redacted_count = 0
@@ -1194,7 +1268,10 @@ def bridge_snapshot(
         for r in raw_fus:
             fid = r["id"]
             st = str(r.get("status") or "")
+            app_ch = str(r.get("applicable_channel") or "").strip().lower()
+            ch_bucket = app_ch or "channel-neutral"
             status_counts[st] = status_counts.get(st, 0) + 1
+            channel_counts[ch_bucket] = channel_counts.get(ch_bucket, 0) + 1
             if st in OPEN_STATUSES and r.get("next_eval_at_utc"):
                 delivery_counters["scheduled_open"] += 1
 
@@ -1277,6 +1354,7 @@ def bridge_snapshot(
             fu_obj = {
                 "id": fid,
                 "visibility": r["visibility"],
+                "applicable_channel": app_ch,
                 "origin_channel": r.get("origin_channel") or "",
                 "delivery_channel": r.get("delivery_channel") or "",
                 "status": st,
@@ -1335,6 +1413,7 @@ def bridge_snapshot(
                     "title": title,
                     "title_redacted": not src_ok,
                     "status": st,
+                    "applicable_channel": app_ch,
                     "trigger_kind": fu_obj["trigger_kind"],
                     "delivery_channel": fu_obj["delivery_channel"],
                     "next_eval_at": fu_obj["next_eval_at"],
@@ -1359,11 +1438,17 @@ def bridge_snapshot(
             "events": hold_event_counts,
         }
 
+        scope_desc = (
+            f"Owner-wide • {', '.join(norm_vchs)}"
+            if norm_vchs is not None
+            else "Local linked owner • channel-neutral only"
+        )
         return {
             "status": "ok",
             "schema": SUPPORTED_BRIDGE_SCHEMA,
             "display_timezone": "Europe/Athens",
-            "scope": "Local linked owner • channel-neutral only",
+            "scope": scope_desc,
+            "verified_channels": list(norm_vchs) if norm_vchs is not None else [],
             "as_of": now_athens,
             "independent_snapshot": True,
             "db_health": {
@@ -1375,11 +1460,13 @@ def bridge_snapshot(
             "operational_mode": operational_mode,
             "cron": cron,
             "statuses": status_counts,
+            "channels": channel_counts,
             "followups": followups_out,
             "upcoming_actions": upcoming_actions,
             "attempts": attempts_out,
             "receipt_evidence": evidence_out,
             "events": events_out,
+            "recent_candidates": recent_candidates,
             "reservation": reservation,
             "delivery_counters": delivery_counters,
             "reconciliation_outcomes": reconciliation_outcomes,
@@ -1424,9 +1511,12 @@ def safe_check_summary(bridge_snap: dict[str, Any]) -> dict[str, Any]:
         "mode": op.get("mode") if op.get("available") else "unavailable",
         "continuous": op.get("continuous") if op.get("available") else None,
         "cron_status": cron.get("last_status") if cron.get("available") else "unavailable",
+        "verified_channels": bridge_snap.get("verified_channels") or [],
         "statuses": bridge_snap.get("statuses"),
+        "channels": bridge_snap.get("channels") or {},
         "delivery_counters": bridge_snap.get("delivery_counters"),
         "candidates_detected": cand.get("detected") if cand.get("available") else None,
+        "recent_candidates_count": len(bridge_snap.get("recent_candidates") or []),
         "source_redacted": (bridge_snap.get("hold_reasons") or {}).get("source_redacted"),
         "duration_ms": bridge_snap.get("duration_ms"),
     }

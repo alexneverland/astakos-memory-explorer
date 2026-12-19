@@ -100,6 +100,7 @@
       entity: "all",
       domain: "all",
       origin: "all",
+      channel: "all",
       verification: "all",
       sort: "updated_desc",
     },
@@ -107,10 +108,15 @@
       search: "",
       polarity: "all",
       predicate: "all",
+      channel: "all",
+      hopMode: "all",
+      showHistorical: false,
       showIsolated: true,
     },
     graphSelectedNode: null,
     graphSelectedEdgeId: null,
+    graphHighlightedPathEdgeIds: new Set(),
+    graphHighlightedPathNodeIds: new Set(),
     graphTransform: { x: 0, y: 0, k: 1 },
     graphPanActive: false,
     graphPanMoved: false,
@@ -128,6 +134,7 @@
       search: "",
       status: "all",
       trigger: "all",
+      channel: "all",
       delivery: "all",
       source: "all",
     },
@@ -138,6 +145,18 @@
       caseId: "all",
       severity: "all",
       sort: "desc",
+    },
+    activitySubTab: "feed",
+    baselineLoaded: false,
+    seenActivityUids: new Set(),
+    newActivityUids: new Set(),
+    actFilters: {
+      search: "",
+      source: "all",
+      category: "all",
+      channel: "all",
+      recency: "all",
+      severity: "all",
     },
   };
 
@@ -248,7 +267,9 @@
     return {
       schema: 3,
       display_timezone: DISPLAY_TZ,
-      scope: "Συνθετική επίδειξη • φανταστικά δεδομένα",
+      scope: "Συνθετική επίδειξη • owner-wide desktop, telegram",
+      verified_channels: ["desktop", "telegram"],
+      fact_channels: { "channel-neutral": 7, telegram: 1, desktop: 1 },
       as_of: nowIso,
       statuses: { active: 6, expired: 1, superseded: 1, archived: 1, forgotten: 1 },
       facts: [
@@ -347,6 +368,7 @@
           created_at: "2026-12-10T08:00:00+02:00",
           updated_at: "2026-12-10T08:00:00+02:00",
           origin_channel: "telegram",
+          applicable_channel: "telegram",
           provenance_source: "curator",
           recall_count: 1,
           last_recalled_at: "2026-12-15T08:00:00+02:00",
@@ -482,23 +504,82 @@
         {
           id: "demo-r1", subject_entity_id: "ent-vortex", subject_name: "Vortex", predicate: "hosted_on",
           object_entity_id: "ent-atlas", object_name: "Atlas", polarity: "positive", confidence: 0.96,
+          status: "active", effective_status: "active", applicable_channel: "",
           source_fact_id: "demo-f1", valid_from: "2026-12-15T11:30:00+02:00", valid_until: null,
         },
         {
           id: "demo-r2", subject_entity_id: "ent-atlas", subject_name: "Atlas", predicate: "uses",
           object_entity_id: "ent-cedar", object_name: "Cedar", polarity: "positive", confidence: 0.93,
+          status: "active", effective_status: "active", applicable_channel: "",
           source_fact_id: "demo-f2", valid_from: "2026-12-14T16:10:00+02:00", valid_until: null,
         },
         {
           id: "demo-r3", subject_entity_id: "ent-juniper", subject_name: "Juniper", predicate: "runs_on",
           object_entity_id: "ent-elm", object_name: "Elm", polarity: "negated", confidence: 0.91,
+          status: "active", effective_status: "active", applicable_channel: "telegram",
           source_fact_id: "demo-f4", valid_from: "2026-12-10T08:00:00+02:00", valid_until: null,
         },
         {
           id: "demo-r4", subject_entity_id: "ent-nimbus", subject_name: "Nimbus", predicate: "depends_on",
           object_entity_id: "ent-vega", object_name: "Vega", polarity: "positive", confidence: 0.89,
+          status: "active", effective_status: "active", applicable_channel: "",
           source_fact_id: "demo-f5", valid_from: "2026-12-11T10:00:00+02:00", valid_until: null,
         },
+      ],
+      historical_relations: [
+        {
+          id: "demo-r-old", subject_entity_id: "ent-vortex", subject_name: "Vortex", predicate: "hosted_on",
+          object_entity_id: "ent-orion", object_name: "Ορίωνας", polarity: "positive", confidence: 0.9,
+          status: "superseded", effective_status: "superseded", applicable_channel: "",
+          source_fact_id: "demo-f1-old", valid_from: "2026-11-15T10:00:00+02:00", valid_until: "2026-12-01T10:00:00+02:00",
+        },
+      ],
+      relationship_quality: {
+        counts: {
+          proposed: 8, validated: 5, evidence_validated: 5, persisted: 4, unchanged: 1,
+          rejected_evidence: 2, rejected_conflict: 1, recalled_1_hop: 3, recalled_2_hop: 1,
+        },
+        other_counts: {},
+        sample_size: 8,
+        small_sample: true,
+        evidence_rejection_rate: 0.25,
+        evidence_validation_rate: 0.625,
+        rate_denominator: "proposed",
+        rate_note: "Υπολογίζονται μόνο ποσοστά με συμβατό παρονομαστή (proposed).",
+      },
+      relationship_daily_trends: [
+        { day: "2026-12-16", counts: { proposed: 3, evidence_validated: 2, persisted: 2, rejected_evidence: 1 } },
+        { day: "2026-12-17", counts: { proposed: 2, evidence_validated: 2, persisted: 1, rejected_conflict: 1 } },
+        { day: "2026-12-18", counts: { proposed: 3, evidence_validated: 1, persisted: 1, rejected_evidence: 1, recalled_1_hop: 3, recalled_2_hop: 1 } },
+      ],
+      recall_telemetry: {
+        available_fields: [
+          "facts.recall_count", "facts.last_recalled_at",
+          "curator_metrics.relationship:recalled_1_hop", "curator_metrics.relationship:recalled_2_hop",
+        ],
+        unavailable_fields: [
+          "per_turn_retrieved_fact_ids", "retrieval_method", "semantic_and_lexical_scores",
+          "traversed_relationship_paths", "ranking_and_selection_outcomes",
+        ],
+        facts_recalled_count: 6,
+        total_recall_hits: 16,
+        last_recalled_at: "2026-12-18T10:00:00+02:00",
+        recalled_1_hop: 3,
+        recalled_2_hop: 1,
+        recent_recalled: [
+          { id: "demo-f1", entity: "Vortex", memory_type: "fact", applicable_channel: "", origin_channel: "desktop", effective_status: "active", recall_count: 5, last_recalled_at: "2026-12-18T10:00:00+02:00", content_preview: "Το σύστημα Vortex φιλοξενείται στον εξυπηρετητή Atlas στην Αθήνα." },
+          { id: "demo-f2", entity: "Atlas", memory_type: "fact", applicable_channel: "", origin_channel: "telegram", effective_status: "active", recall_count: 4, last_recalled_at: "2026-12-18T09:20:00+02:00", content_preview: "Atlas uses gateway Cedar for encrypted tunnel routing." },
+        ],
+        top_recalled: [
+          { id: "demo-f1", entity: "Vortex", memory_type: "fact", applicable_channel: "", origin_channel: "desktop", effective_status: "active", recall_count: 5, last_recalled_at: "2026-12-18T10:00:00+02:00", content_preview: "Το σύστημα Vortex φιλοξενείται στον εξυπηρετητή Atlas στην Αθήνα." },
+          { id: "demo-f2", entity: "Atlas", memory_type: "fact", applicable_channel: "", origin_channel: "telegram", effective_status: "active", recall_count: 4, last_recalled_at: "2026-12-18T09:20:00+02:00", content_preview: "Atlas uses gateway Cedar for encrypted tunnel routing." },
+        ],
+      },
+      live_activity: [
+        { uid: "demo-act-1", ts: "2026-12-18T19:20:00+02:00", source_group: "relationships", category: "relationship_validation", event_type: "relationship:rejected_evidence", severity: "warning", channel: "profile", actor: "curator_metrics", summary: "relationship:rejected_evidence (ops_applied=1)", fact_id: null, followup_id: null, detail: { ops_applied: 1 } },
+        { uid: "demo-act-2", ts: "2026-12-18T18:01:22+02:00", source_group: "bridge", category: "bridge_delivery", event_type: "LATE_DELIVERY_EVIDENCE_RECORDED", severity: "warning", channel: "telegram", actor: "worker", summary: "Επιβεβαίωση tunnel routing gateway Cedar", fact_id: "demo-f2", followup_id: "demo-fu-2", detail: { error_code: "transport_timeout" } },
+        { uid: "demo-act-3", ts: "2026-12-18T12:00:15+02:00", source_group: "bridge", category: "bridge_delivery", event_type: "SENT", severity: "info", channel: "channel-neutral", actor: "worker", summary: "Έλεγχος μετεγκατάστασης Vortex στον Atlas", fact_id: "demo-f1", followup_id: "demo-fu-1", detail: { message_id: "tg-msg-9001" } },
+        { uid: "demo-act-4", ts: "2026-12-15T11:30:00+02:00", source_group: "memory", category: "relationship_enrichment", event_type: "RELATIONSHIP_ENRICHMENT", severity: "info", channel: "channel-neutral", actor: "curator", summary: "[Vortex] Το σύστημα Vortex φιλοξενείται στον εξυπηρετητή Atlas στην Αθήνα.", fact_id: "demo-f1", followup_id: null, detail: {} },
       ],
       events: [
         { id: 105, ts: "2026-12-15T11:30:00+02:00", action: "RELATIONSHIP_ENRICHMENT", target_id: "demo-f1", source: "curator" },
@@ -1000,7 +1081,8 @@
 
   function cacheDom() {
     const ids = [
-      "mode-badge", "scope-pill", "schema-pill", "bridge-pill", "refresh-meta",
+      "mode-badge", "scope-pill", "conn-pill", "schema-pill", "bridge-pill", "refresh-meta",
+      "activity-new-badge",
       "auto-refresh-toggle", "refresh-btn", "demo-btn",
       "demo-banner", "exit-demo-btn", "error-banner", "error-title", "error-message",
       "truncation-banner", "truncation-message",
@@ -1008,25 +1090,31 @@
       "overview-open-bridge",
       "chart-statuses", "chart-types", "chart-domains",
       "chart-status-denom", "chart-type-denom", "chart-domain-denom",
+      "act-sub-feed", "act-sub-recall", "act-poll-status",
+      "act-feed-view", "act-recall-view",
+      "act-search", "act-source", "act-category", "act-channel", "act-recency", "act-severity",
+      "act-clear-new", "act-reset", "act-count", "act-list",
+      "recall-kpis", "recall-availability-body", "recall-recent-host", "recall-top-host",
       "browser-search", "browser-status", "browser-type", "browser-entity", "browser-domain",
-      "browser-origin", "browser-verification", "browser-sort", "browser-reset",
+      "browser-origin", "browser-channel", "browser-verification", "browser-sort", "browser-reset",
       "browser-count", "browser-prev", "browser-page-info", "browser-next",
       "browser-list", "browser-detail",
-      "graph-search", "graph-polarity", "graph-predicate", "graph-show-isolated",
-      "graph-zoom-in", "graph-zoom-out", "graph-zoom-reset", "graph-summary",
+      "graph-search", "graph-polarity", "graph-predicate", "graph-channel", "graph-hop-mode",
+      "graph-show-historical", "graph-show-isolated",
+      "graph-zoom-in", "graph-zoom-out", "graph-zoom-reset", "graph-summary", "graph-recall-note",
       "graph-empty-banner", "graph-try-demo", "graph-svg", "graph-viewport",
       "graph-edges", "graph-nodes", "graph-inspector",
       "bridge-unavailable-banner", "bridge-unavailable-reason", "bridge-try-demo",
       "bridge-warnings-host", "bridge-content-shell", "bridge-status-strip",
       "bridge-kpis", "bridge-upcoming-list",
-      "bridge-search", "bridge-status-filter", "bridge-trigger-filter",
+      "bridge-search", "bridge-status-filter", "bridge-trigger-filter", "bridge-channel-filter",
       "bridge-delivery-filter", "bridge-source-filter", "bridge-reset",
       "bridge-count", "bridge-list", "bridge-detail",
       "bt-search", "bt-category", "bt-type", "bt-case", "bt-severity", "bt-sort", "bt-reset",
       "bt-count", "bt-list",
       "timeline-search", "timeline-action", "timeline-source", "timeline-reset",
       "timeline-count", "timeline-list",
-      "diag-curator-host", "diag-rel-host", "diag-rel-status-host",
+      "diag-curator-host", "diag-rel-host", "diag-rel-quality-host", "diag-rel-status-host",
       "diag-bridge-candidates", "diag-bridge-holds", "diag-bridge-reconcile",
       "diag-bridge-delivery", "diag-bridge-health",
     ];
@@ -1036,6 +1124,7 @@
     dom.tabButtons = Array.from(document.querySelectorAll(".tab-btn"));
     dom.tabPanels = {
       overview: document.getElementById("panel-overview"),
+      activity: document.getElementById("panel-activity"),
       browser: document.getElementById("panel-browser"),
       graph: document.getElementById("panel-graph"),
       bridge: document.getElementById("panel-bridge"),
@@ -1060,6 +1149,8 @@
     }
     if (tab === "graph") {
       renderGraph();
+    } else if (tab === "activity") {
+      renderActivitySection();
     } else if (tab === "bridge") {
       renderBridgeMonitor();
     } else if (tab === "bridge-timeline") {
@@ -1104,7 +1195,48 @@
     return op.pilot_exhausted ? "Shadow (pilot exhausted)" : "Shadow";
   }
 
+  function updateConnectionPill() {
+    const pill = dom["conn-pill"];
+    if (!pill) {
+      return;
+    }
+    let text = "Συνδεδεμένο";
+    let cls = "pill pill-conn pill-conn-ok";
+    if (state.demoMode) {
+      text = "Επίδειξη";
+      cls = "pill pill-conn pill-conn-paused";
+    } else if (state.authFailed) {
+      text = "Αποσυνδεδεμένο (401)";
+      cls = "pill pill-conn pill-conn-error";
+    } else if (state.refreshInFlight) {
+      text = "Ανανέωση…";
+      cls = "pill pill-conn pill-conn-busy";
+    } else if (state.staleError) {
+      text = state.snapshot ? "Ανεπίκαιρο" : "Σφάλμα σύνδεσης";
+      cls = "pill pill-conn pill-conn-stale";
+    } else if (document.hidden && state.autoRefresh) {
+      text = "Παύση (κρυφή καρτέλα)";
+      cls = "pill pill-conn pill-conn-paused";
+    } else if (!state.autoRefresh) {
+      text = "Χειροκίνητο";
+      cls = "pill pill-conn pill-conn-paused";
+    }
+    pill.className = cls;
+    pill.textContent = text;
+    if (dom["act-poll-status"]) {
+      const refStr = state.lastRefreshedAt ? formatDateSec(state.lastRefreshedAt.toISOString()) : "—";
+      dom["act-poll-status"].textContent = `Κατάσταση: ${text} • Τελευταία επιτυχής ανανέωση: ${refStr} • Νέα: ${state.demoMode ? 0 : state.newActivityUids.size}`;
+    }
+    const badge = dom["activity-new-badge"];
+    if (badge) {
+      const count = state.demoMode ? 0 : state.newActivityUids.size;
+      badge.hidden = count === 0;
+      badge.textContent = String(count);
+    }
+  }
+
   function updateBannersAndHeader() {
+    updateConnectionPill();
     const snap = state.snapshot;
     const br = currentBridge();
     dom["demo-banner"].hidden = !state.demoMode;
@@ -1371,12 +1503,14 @@
     const entities = Array.from(new Set(facts.map((f) => (f.entity || "").trim()).filter(Boolean))).sort((a, b) => a.localeCompare(b, "el"));
     const domains = Array.from(new Set(facts.map((f) => (f.domain || "").trim() || "(χωρίς domain)"))).sort((a, b) => a.localeCompare(b, "el"));
     const origins = Array.from(new Set(facts.map((f) => ((f.origin_channel || "").trim() || "χωρίς κανάλι") + " / " + (f.provenance_source || "—")))).sort();
+    const channels = Array.from(new Set(facts.map((f) => (f.applicable_channel || "").trim() || "channel-neutral"))).sort();
     const verifications = Array.from(new Set(facts.map((f) => f.verification_state).filter(Boolean))).sort();
 
     state.browserFilters.type = populateSelectOptions(dom["browser-type"], types, "Όλοι οι τύποι", state.browserFilters.type);
     state.browserFilters.entity = populateSelectOptions(dom["browser-entity"], entities, "Όλες οι οντότητες", state.browserFilters.entity);
     state.browserFilters.domain = populateSelectOptions(dom["browser-domain"], domains, "Όλα τα domains", state.browserFilters.domain);
     state.browserFilters.origin = populateSelectOptions(dom["browser-origin"], origins, "Όλες οι προελεύσεις", state.browserFilters.origin);
+    state.browserFilters.channel = populateSelectOptions(dom["browser-channel"], channels, "Όλα τα κανάλια", state.browserFilters.channel);
     state.browserFilters.verification = populateSelectOptions(dom["browser-verification"], verifications, "Όλες οι καταστάσεις", state.browserFilters.verification);
   }
 
@@ -1407,6 +1541,10 @@
       }
       const origVal = ((item.origin_channel || "").trim() || "χωρίς κανάλι") + " / " + (item.provenance_source || "—");
       if (f.origin !== "all" && origVal !== f.origin) {
+        return false;
+      }
+      const chVal = (item.applicable_channel || "").trim() || "channel-neutral";
+      if (f.channel !== "all" && chVal !== f.channel) {
         return false;
       }
       if (f.verification !== "all" && item.verification_state !== f.verification) {
@@ -1452,7 +1590,7 @@
     state.selectedFactId = factId;
     state.browserFilters = {
       search: "", status: "all", type: "all", entity: "all",
-      domain: "all", origin: "all", verification: "all", sort: "updated_desc",
+      domain: "all", origin: "all", channel: "all", verification: "all", sort: "updated_desc",
     };
     dom["browser-search"].value = "";
     dom["browser-status"].value = "all";
@@ -1471,7 +1609,7 @@
     }
     state.selectedBridgeId = followupId;
     state.selectedBridgeStage = null;
-    state.bridgeFilters = { search: "", status: "all", trigger: "all", delivery: "all", source: "all" };
+    state.bridgeFilters = { search: "", status: "all", trigger: "all", channel: "all", delivery: "all", source: "all" };
     dom["bridge-search"].value = "";
     dom["bridge-status-filter"].value = "all";
     dom["bridge-delivery-filter"].value = "all";
@@ -1518,6 +1656,7 @@
       ["Ακατέργαστο status", fact.status, false],
       ["Ισχύει από", formatDate(fact.valid_from), false],
       ["Ισχύει έως", fact.valid_until ? formatDate(fact.valid_until) : "Αόριστο", false],
+      ["Κανάλι Scope", fact.applicable_channel || "channel-neutral", false],
       ["Κανάλι προέλευσης", fact.origin_channel || "—", false],
       ["Πηγή (Provenance)", fact.provenance_source || "—", false],
       ["Ανακλήσεις", String(fact.recall_count ?? 0), false],
@@ -1644,6 +1783,9 @@
       const top = el("div", "fact-row-top");
       top.appendChild(el("span", statusBadgeClass(fact.effective_status), fact.effective_status));
       top.appendChild(el("span", "pill", fact.effective_status === "active" ? "Τρέχουσα" : "Ιστορική"));
+      if (fact.applicable_channel) {
+        top.appendChild(el("span", "badge badge-info", fact.applicable_channel));
+      }
       if (fact.entity) {
         top.appendChild(el("span", "pill", fact.entity));
       }
@@ -1673,19 +1815,34 @@
     renderFactDetail(byId.get(state.selectedFactId) || pageItems[0]);
   }
 
+  function edgeNodeKey(id, name) {
+    return id || ("name:" + foldGreek(name));
+  }
+
   function buildGraphModel() {
     const snap = state.snapshot;
     if (!snap) {
-      return { nodes: [], edges: [], predicates: [] };
+      return { nodes: [], edges: [], predicates: [], channels: [], allEligibleEdges: [], activeById: new Map() };
     }
     const f = state.graphFilters;
     const q = foldGreek(f.search).trim();
     const activeFacts = snap.facts.filter((item) => item.effective_status === "active");
     const activeById = new Map(activeFacts.map((item) => [item.id, item]));
+    const factById = new Map(snap.facts.map((item) => [item.id, item]));
 
-    const allPredicates = Array.from(new Set(snap.relations.map((r) => r.predicate).filter(Boolean))).sort();
-    const filteredEdges = snap.relations.filter((edge) => {
-      if (!activeById.has(edge.source_fact_id)) {
+    const combinedRels = f.showHistorical
+      ? [...(snap.relations || []), ...(snap.historical_relations || [])]
+      : [...(snap.relations || [])];
+
+    const allPredicates = Array.from(new Set(combinedRels.map((r) => r.predicate).filter(Boolean))).sort();
+    const allChannels = Array.from(new Set([
+      ...combinedRels.map((r) => (r.applicable_channel || "").trim() || "channel-neutral"),
+      ...activeFacts.map((x) => (x.applicable_channel || "").trim() || "channel-neutral"),
+    ])).sort();
+
+    const baseEdges = combinedRels.filter((edge) => {
+      const isHist = edge.effective_status && edge.effective_status !== "active";
+      if (!isHist && !activeById.has(edge.source_fact_id)) {
         return false;
       }
       if (f.polarity !== "all" && edge.polarity !== f.polarity) {
@@ -1694,7 +1851,11 @@
       if (f.predicate !== "all" && edge.predicate !== f.predicate) {
         return false;
       }
-      if (q) {
+      const ch = (edge.applicable_channel || "").trim() || "channel-neutral";
+      if (f.channel !== "all" && ch !== f.channel) {
+        return false;
+      }
+      if (q && f.hopMode === "all") {
         const hay = foldGreek([edge.subject_name, edge.predicate, edge.object_name].join(" "));
         if (!hay.includes(q)) {
           return false;
@@ -1703,9 +1864,42 @@
       return true;
     });
 
+    // Optional manual 1-hop / 2-hop neighborhood filter around selected entity.
+    let filteredEdges = baseEdges;
+    let allowedNodeKeys = null;
+    if ((f.hopMode === "1" || f.hopMode === "2") && state.graphSelectedNode) {
+      const maxHops = Number(f.hopMode);
+      const dist = new Map([[state.graphSelectedNode, 0]]);
+      const queue = [state.graphSelectedNode];
+      while (queue.length) {
+        const cur = queue.shift();
+        const d = dist.get(cur);
+        if (d >= maxHops) {
+          continue;
+        }
+        for (const e of baseEdges) {
+          const sk = edgeNodeKey(e.subject_entity_id, e.subject_name);
+          const ok = edgeNodeKey(e.object_entity_id, e.object_name);
+          if (sk === cur && !dist.has(ok)) {
+            dist.set(ok, d + 1);
+            queue.push(ok);
+          } else if (ok === cur && !dist.has(sk)) {
+            dist.set(sk, d + 1);
+            queue.push(sk);
+          }
+        }
+      }
+      allowedNodeKeys = new Set(dist.keys());
+      filteredEdges = baseEdges.filter((e) => {
+        const sk = edgeNodeKey(e.subject_entity_id, e.subject_name);
+        const ok = edgeNodeKey(e.object_entity_id, e.object_name);
+        return allowedNodeKeys.has(sk) && allowedNodeKeys.has(ok);
+      });
+    }
+
     const nodeMap = new Map();
     function ensureNode(id, name, connected) {
-      const key = id || ("name:" + foldGreek(name));
+      const key = edgeNodeKey(id, name);
       if (!nodeMap.has(key)) {
         nodeMap.set(key, {
           id: key, entityId: id || "", name: name || key,
@@ -1731,16 +1925,20 @@
 
     const factsByEntityKey = new Map();
     for (const fact of activeFacts) {
+      const ch = (fact.applicable_channel || "").trim() || "channel-neutral";
+      if (f.channel !== "all" && ch !== f.channel) {
+        continue;
+      }
       const entName = (fact.entity || "").trim();
       if (!entName) {
         continue;
       }
-      const key = fact.entity_id || ("name:" + foldGreek(entName));
+      const key = edgeNodeKey(fact.entity_id, entName);
       if (!factsByEntityKey.has(key)) {
         factsByEntityKey.set(key, []);
       }
       factsByEntityKey.get(key).push(fact);
-      if (f.showIsolated) {
+      if (f.showIsolated && (!allowedNodeKeys || allowedNodeKeys.has(key))) {
         if (!q || foldGreek(entName).includes(q)) {
           ensureNode(fact.entity_id, entName, false);
         }
@@ -1758,7 +1956,48 @@
       return b.currentFacts.length - a.currentFacts.length || a.name.localeCompare(b.name, "el");
     });
 
-    return { nodes, edges: filteredEdges, predicates: allPredicates, activeById };
+    return { nodes, edges: filteredEdges, allEligibleEdges: baseEdges, predicates: allPredicates, channels: allChannels, activeById, factById };
+  }
+
+  function computeManualPaths(nodeId, edges) {
+    const oneHop = [];
+    const twoHop = [];
+    const adj = new Map();
+    for (const e of edges) {
+      const sk = edgeNodeKey(e.subject_entity_id, e.subject_name);
+      const ok = edgeNodeKey(e.object_entity_id, e.object_name);
+      if (!adj.has(sk)) adj.set(sk, []);
+      if (!adj.has(ok)) adj.set(ok, []);
+      adj.get(sk).push({ edge: e, dir: "out", next: ok, nextName: e.object_name });
+      adj.get(ok).push({ edge: e, dir: "in", next: sk, nextName: e.subject_name });
+    }
+    const first = adj.get(nodeId) || [];
+    for (const step1 of first.slice(0, 12)) {
+      oneHop.push({
+        label: step1.dir === "out"
+          ? `${step1.edge.subject_name} —${step1.edge.predicate}→ ${step1.edge.object_name}`
+          : `${step1.edge.subject_name} —${step1.edge.predicate}→ ${step1.edge.object_name} (εισερχ.)`,
+        edgeIds: [step1.edge.id],
+        nodeIds: [nodeId, step1.next],
+        polarity: step1.edge.polarity,
+      });
+      const second = adj.get(step1.next) || [];
+      for (const step2 of second) {
+        if (step2.edge.id === step1.edge.id || step2.next === nodeId) {
+          continue;
+        }
+        if (twoHop.length >= 16) {
+          break;
+        }
+        twoHop.push({
+          label: `${step1.nextName} ↔ ${step2.nextName} (${step1.edge.predicate} → ${step2.edge.predicate})`,
+          edgeIds: [step1.edge.id, step2.edge.id],
+          nodeIds: [nodeId, step1.next, step2.next],
+          polarity: (step1.edge.polarity === "negated" || step2.edge.polarity === "negated") ? "negated" : "positive",
+        });
+      }
+    }
+    return { oneHop, twoHop };
   }
 
   function computeGraphLayout(nodes, edges) {
@@ -1883,6 +2122,8 @@
           ["Υποκείμενο", edge.subject_name],
           ["Αντικείμενο", edge.object_name],
           ["Πολικότητα", edge.polarity],
+          ["Κατάσταση", edge.effective_status || edge.status || "active"],
+          ["Κανάλι Scope", edge.applicable_channel || "channel-neutral"],
           ["Ισχύς ακμής από", formatDate(edge.valid_from)],
           ["Ισχύς ακμής έως", edge.valid_until ? formatDate(edge.valid_until) : "Αόριστο"],
         ]) {
@@ -1893,12 +2134,12 @@
         }
         pane.appendChild(kv);
 
-        const sourceFact = model.activeById.get(edge.source_fact_id);
+        const sourceFact = model.factById.get(edge.source_fact_id) || model.activeById.get(edge.source_fact_id);
         const srcBox = el("div", "sub-list");
-        srcBox.appendChild(el("h3", null, "Εξουσιοδοτημένη Τρέχουσα Πηγή"));
+        srcBox.appendChild(el("h3", null, "Εξουσιοδοτημένη Πηγή Μνήμης"));
         if (sourceFact) {
           srcBox.appendChild(el("div", "detail-content-box", sourceFact.content));
-          const btn = el("button", "link-btn", "Άνοιγμα στις Μνήμες (rev " + sourceFact.revision + ")");
+          const btn = el("button", "link-btn", `Άνοιγμα στις Μνήμες (${sourceFact.effective_status} • rev ${sourceFact.revision})`);
           btn.type = "button";
           btn.addEventListener("click", () => jumpToFact(sourceFact.id));
           srcBox.appendChild(btn);
@@ -1917,28 +2158,77 @@
         const titleRow = el("div", "detail-title-row");
         titleRow.appendChild(el("span", node.connected ? "badge badge-future" : "badge badge-archived", node.connected ? "Συνδεδεμένη" : "Απομονωμένη"));
         titleRow.appendChild(el("span", "pill", node.currentFacts.length + " τρέχοντα γεγονότα"));
+        if (state.graphHighlightedPathEdgeIds.size > 0) {
+          const clrBtn = el("button", "btn btn-small", "Καθαρισμός διαδρομής");
+          clrBtn.type = "button";
+          clrBtn.addEventListener("click", () => {
+            state.graphHighlightedPathEdgeIds.clear();
+            state.graphHighlightedPathNodeIds.clear();
+            renderGraph();
+          });
+          titleRow.appendChild(clrBtn);
+        }
         pane.appendChild(titleRow);
         pane.appendChild(el("div", "detail-content-box", node.name));
 
-        const rels = model.edges.filter((e) => {
-          const sk = e.subject_entity_id || ("name:" + foldGreek(e.subject_name));
-          const ok = e.object_entity_id || ("name:" + foldGreek(e.object_name));
-          return sk === node.id || ok === node.id;
-        });
-        if (rels.length) {
-          const relBox = el("div", "sub-list");
-          relBox.appendChild(el("h3", null, "Συνδέσεις (" + rels.length + ")"));
-          for (const r of rels) {
-            const btn = el("button", "link-btn", `${r.subject_name} —${r.predicate}→ ${r.object_name}` + (r.polarity === "negated" ? " [negated]" : ""));
+        const outgoing = model.allEligibleEdges.filter((e) => edgeNodeKey(e.subject_entity_id, e.subject_name) === node.id);
+        const incoming = model.allEligibleEdges.filter((e) => edgeNodeKey(e.object_entity_id, e.object_name) === node.id);
+
+        function renderDirSection(title, relList) {
+          const box = el("div", "sub-list");
+          box.appendChild(el("h3", null, `${title} (${relList.length})`));
+          if (!relList.length) {
+            box.appendChild(el("div", "muted-note", "Καμία καταγεγραμμένη σχέση."));
+          } else {
+            for (const r of relList) {
+              const tags = [];
+              if (r.polarity === "negated") tags.push("negated");
+              if (r.effective_status && r.effective_status !== "active") tags.push(r.effective_status);
+              if (r.applicable_channel) tags.push(r.applicable_channel);
+              const suffix = tags.length ? ` [${tags.join(" · ")}]` : "";
+              const btn = el("button", "link-btn", `${r.subject_name} —${r.predicate}→ ${r.object_name}${suffix}`);
+              btn.type = "button";
+              btn.addEventListener("click", () => {
+                state.graphSelectedEdgeId = r.id;
+                state.graphSelectedNode = null;
+                state.graphHighlightedPathEdgeIds.clear();
+                state.graphHighlightedPathNodeIds.clear();
+                renderGraph();
+              });
+              box.appendChild(btn);
+            }
+          }
+          pane.appendChild(box);
+        }
+        renderDirSection("Εξερχόμενες Σχέσεις", outgoing);
+        renderDirSection("Εισερχόμενες Σχέσεις", incoming);
+
+        const paths = computeManualPaths(node.id, model.allEligibleEdges);
+        if (paths.twoHop.length || paths.oneHop.length) {
+          const pBox = el("div", "sub-list");
+          pBox.appendChild(el("h3", null, "Χειροκίνητη Εξερεύνηση Διαδρομών (1-hop / 2-hop)"));
+          pBox.appendChild(el("div", "muted-note", "Δεν πρόκειται για καταγεγραμμένη ανάκληση agent· είναι υπολογισμένη διέλευση αποθηκευμένων σχέσεων."));
+          for (const p of paths.twoHop.slice(0, 8)) {
+            const btn = el("button", "link-btn", `[2-hop${p.polarity === "negated" ? " · negated" : ""}] ${p.label}`);
             btn.type = "button";
             btn.addEventListener("click", () => {
-              state.graphSelectedEdgeId = r.id;
-              state.graphSelectedNode = null;
+              state.graphHighlightedPathEdgeIds = new Set(p.edgeIds);
+              state.graphHighlightedPathNodeIds = new Set(p.nodeIds);
               renderGraph();
             });
-            relBox.appendChild(btn);
+            pBox.appendChild(btn);
           }
-          pane.appendChild(relBox);
+          for (const p of paths.oneHop.slice(0, 6)) {
+            const btn = el("button", "link-btn", `[1-hop${p.polarity === "negated" ? " · negated" : ""}] ${p.label}`);
+            btn.type = "button";
+            btn.addEventListener("click", () => {
+              state.graphHighlightedPathEdgeIds = new Set(p.edgeIds);
+              state.graphHighlightedPathNodeIds = new Set(p.nodeIds);
+              renderGraph();
+            });
+            pBox.appendChild(btn);
+          }
+          pane.appendChild(pBox);
         }
 
         const factsBox = el("div", "sub-list");
@@ -1959,7 +2249,7 @@
       state.graphSelectedNode = null;
     }
 
-    pane.appendChild(el("div", "empty-state", "Κάντε κλικ σε έναν κόμβο ή μια ακμή του γράφου για να δείτε την εξουσιοδοτημένη τρέχουσα πηγή του."));
+    pane.appendChild(el("div", "empty-state", "Κάντε κλικ σε έναν κόμβο ή μια ακμή του γράφου για να δείτε εισερχόμενες/εξερχόμενες σχέσεις, διαδρομές 1-hop/2-hop και την πηγή."));
   }
 
   function renderGraph() {
@@ -1974,9 +2264,18 @@
     state.graphFilters.predicate = populateSelectOptions(
       dom["graph-predicate"], model.predicates, "Όλες οι σχέσεις", state.graphFilters.predicate
     );
-    dom["graph-empty-banner"].hidden = snap.relations.length !== 0;
+    state.graphFilters.channel = populateSelectOptions(
+      dom["graph-channel"], model.channels, "Όλα τα κανάλια", state.graphFilters.channel
+    );
+    const totalStored = (snap.relations || []).length + (state.graphFilters.showHistorical ? (snap.historical_relations || []).length : 0);
+    dom["graph-empty-banner"].hidden = totalStored !== 0;
     dom["graph-try-demo"].hidden = state.demoMode;
-    dom["graph-summary"].textContent = `${model.nodes.length} οντότητες • ${model.edges.length} ρητές ακμές`;
+    dom["graph-summary"].textContent = `${model.nodes.length} οντότητες • ${model.edges.length} ακμές` + (state.graphFilters.hopMode !== "all" && state.graphSelectedNode ? ` (${state.graphFilters.hopMode}-hop)` : "");
+    const rt = snap.recall_telemetry || {};
+    const h1 = rt.recalled_1_hop === null || rt.recalled_1_hop === undefined ? "μη καταγεγραμμένο" : String(rt.recalled_1_hop);
+    const h2 = rt.recalled_2_hop === null || rt.recalled_2_hop === undefined ? "μη καταγεγραμμένο" : String(rt.recalled_2_hop);
+    dom["graph-recall-note"].textContent =
+      `Πραγματικοί μετρητές agent recall: recalled_1_hop=${h1}, recalled_2_hop=${h2}. Οι συγκεκριμένες διαδρομές ανά ανάκληση ΔΕΝ αποθηκεύονται στο schema v3 — η προβολή 1-hop/2-hop είναι χειροκίνητη εξερεύνηση αποθηκευμένων σχέσεων.`;
 
     const layout = computeGraphLayout(model.nodes, model.edges);
     const edgesHost = dom["graph-edges"];
@@ -2020,12 +2319,14 @@
       const cy = (sy + ey) / 2 + ux * curveOffset;
       const dPath = curveOffset === 0 ? `M ${sx.toFixed(1)} ${sy.toFixed(1)} L ${ex.toFixed(1)} ${ey.toFixed(1)}` : `M ${sx.toFixed(1)} ${sy.toFixed(1)} Q ${cx.toFixed(1)} ${cy.toFixed(1)} ${ex.toFixed(1)} ${ey.toFixed(1)}`;
       const isSelected = state.graphSelectedEdgeId === e.id;
+      const isHighlighted = state.graphHighlightedPathEdgeIds.has(e.id);
+      const isHistorical = Boolean(e.effective_status && e.effective_status !== "active");
       const g = svgEl("g", {
-        class: "graph-edge-group " + (e.polarity === "negated" ? "edge-negated" : "edge-positive") + (isSelected ? " edge-selected" : ""),
+        class: "graph-edge-group " + (e.polarity === "negated" ? "edge-negated" : "edge-positive") + (isHistorical ? " edge-historical" : "") + (isSelected ? " edge-selected" : "") + (isHighlighted ? " edge-highlighted" : ""),
         tabindex: "0", role: "button",
-        "aria-label": `${e.subject_name} ${e.predicate} ${e.object_name} (${e.polarity})`,
+        "aria-label": `${e.subject_name} ${e.predicate} ${e.object_name} (${e.polarity}${isHistorical ? ", " + e.effective_status : ""})`,
       });
-      const markerRef = isSelected ? "url(#arrow-sel)" : (e.polarity === "negated" ? "url(#arrow-neg)" : "url(#arrow-pos)");
+      const markerRef = (isSelected || isHighlighted) ? "url(#arrow-sel)" : (e.polarity === "negated" ? "url(#arrow-neg)" : "url(#arrow-pos)");
       g.appendChild(svgEl("path", { d: dPath, class: "graph-edge-hit" }));
       g.appendChild(svgEl("path", { d: dPath, class: "graph-edge-line", "marker-end": markerRef }));
       const lx = (sx + 2 * cx + ex) / 4;
@@ -2053,8 +2354,9 @@
         continue;
       }
       const isSelected = state.graphSelectedNode === node.id;
+      const isPathNode = state.graphHighlightedPathNodeIds.has(node.id);
       const g = svgEl("g", {
-        class: "graph-node " + (node.connected ? "node-connected" : "node-isolated") + (isSelected ? " node-selected" : ""),
+        class: "graph-node " + (node.connected ? "node-connected" : "node-isolated") + (isSelected ? " node-selected" : "") + (isPathNode ? " node-path" : ""),
         transform: `translate(${p.x.toFixed(1)}, ${p.y.toFixed(1)})`,
         tabindex: "0", role: "button",
         "aria-label": `Οντότητα ${node.name}, ${node.currentFacts.length} τρέχοντα γεγονότα`,
@@ -2069,6 +2371,8 @@
         ev.stopPropagation();
         state.graphSelectedNode = node.id;
         state.graphSelectedEdgeId = null;
+        state.graphHighlightedPathEdgeIds.clear();
+        state.graphHighlightedPathNodeIds.clear();
         renderGraph();
       };
       g.addEventListener("click", selectNode);
@@ -2200,6 +2504,10 @@
       if (f.trigger !== "all" && fu.trigger_kind !== f.trigger) {
         return false;
       }
+      const chVal = (fu.applicable_channel || "").trim() || "channel-neutral";
+      if (f.channel !== "all" && chVal !== f.channel) {
+        return false;
+      }
       if (f.delivery !== "all" && fu.latest_delivery_state !== f.delivery) {
         return false;
       }
@@ -2294,6 +2602,7 @@
     const kv = el("div", "kv-grid");
     const pairs = [
       ["Follow-up ID", fu.id, true],
+      ["Κανάλι Scope", fu.applicable_channel || "channel-neutral", false],
       ["Delivery Channel", fu.delivery_channel || "—", false],
       ["Origin Channel", fu.origin_channel || "—", false],
       ["Visibility", fu.visibility, false],
@@ -2562,9 +2871,11 @@
       }
     }
 
-    // Trigger filter options
+    // Trigger & channel filter options
     const triggers = Array.from(new Set((br.followups || []).map((x) => x.trigger_kind).filter(Boolean))).sort();
     state.bridgeFilters.trigger = populateSelectOptions(dom["bridge-trigger-filter"], triggers, "Όλα τα triggers", state.bridgeFilters.trigger);
+    const fuChannels = Array.from(new Set((br.followups || []).map((x) => (x.applicable_channel || "").trim() || "channel-neutral"))).sort();
+    state.bridgeFilters.channel = populateSelectOptions(dom["bridge-channel-filter"], fuChannels, "Όλα τα κανάλια", state.bridgeFilters.channel);
 
     // Filtered list & detail
     const list = filteredBridgeFollowups(br);
@@ -2591,6 +2902,9 @@
       const top = el("div", "fact-row-top");
       top.appendChild(el("span", bridgeStatusBadgeClass(fu.status), fu.status));
       top.appendChild(deliveryBadge(fu.latest_delivery_state));
+      if (fu.applicable_channel) {
+        top.appendChild(el("span", "badge badge-info", fu.applicable_channel));
+      }
       if (!fu.source_authorized) {
         top.appendChild(el("span", "badge badge-error", "redacted"));
       } else if (fu.source_state !== "bound_current") {
@@ -2785,6 +3099,212 @@
     }
   }
 
+  // ===== PHASE 3: LIVE ACTIVITY & RECALL INSPECTOR =====
+
+  function buildActivityRow(item, isNew) {
+    const row = el("div", `act-row sev-${item.severity || "info"}` + (isNew ? " is-new" : ""));
+    row.dataset.uid = item.uid;
+    row.appendChild(el("span", "muted-note", formatDateSec(item.ts)));
+    row.appendChild(el("span", isNew ? "badge badge-new" : "badge badge-hist", isNew ? "ΝΕΟ" : "Ιστορικό"));
+
+    const chBadge = el("span", "pill", item.channel || "—");
+    row.appendChild(chBadge);
+
+    const typeCol = el("div", "bt-detail-block");
+    typeCol.appendChild(el("span", "pill mono", item.event_type));
+    typeCol.appendChild(el("span", "muted-note", item.source_group + " • " + item.actor));
+    row.appendChild(typeCol);
+
+    const mid = el("div", "bt-detail-block");
+    mid.appendChild(el("div", null, item.summary || "—"));
+    const chips = formatDetailChips(item.detail, false);
+    if (chips) {
+      mid.appendChild(chips);
+    }
+    row.appendChild(mid);
+
+    const actions = el("div", "bt-actions");
+    if (item.followup_id) {
+      const fBtn = el("button", "btn btn-small", "Υπόθεση");
+      fBtn.type = "button";
+      fBtn.addEventListener("click", () => jumpToBridgeCase(item.followup_id));
+      actions.appendChild(fBtn);
+    }
+    if (item.fact_id) {
+      const mBtn = el("button", "btn btn-small", "Μνήμη");
+      mBtn.type = "button";
+      mBtn.addEventListener("click", () => jumpToFact(item.fact_id));
+      actions.appendChild(mBtn);
+    }
+    row.appendChild(actions);
+    return row;
+  }
+
+  function activityItemMatchesFilters(item, f, q) {
+    if (f.source !== "all" && item.source_group !== f.source) return false;
+    if (f.category !== "all" && item.category !== f.category) return false;
+    if (f.channel !== "all" && (item.channel || "") !== f.channel) return false;
+    if (f.severity !== "all" && (item.severity || "info") !== f.severity) return false;
+    const isNew = !state.demoMode && state.newActivityUids.has(item.uid);
+    if (f.recency === "new" && !isNew) return false;
+    if (f.recency === "historical" && isNew) return false;
+    if (q) {
+      const hay = foldGreek([
+        item.event_type, item.source_group, item.category, item.channel,
+        item.actor, item.summary, item.fact_id || "", item.followup_id || "",
+      ].join(" "));
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  }
+
+  function renderActivityFeed() {
+    const host = dom["act-list"];
+    clearNode(host);
+    const snap = state.snapshot;
+    const items = (snap && snap.live_activity) || [];
+    if (!snap) {
+      dom["act-count"].textContent = "0 συμβάντα";
+      return;
+    }
+    const channels = Array.from(new Set(items.map((x) => x.channel).filter(Boolean))).sort();
+    state.actFilters.channel = populateSelectOptions(dom["act-channel"], channels, "Όλα τα κανάλια", state.actFilters.channel);
+
+    const f = state.actFilters;
+    const q = foldGreek(f.search).trim();
+    const filtered = items.filter((it) => activityItemMatchesFilters(it, f, q));
+    dom["act-count"].textContent = `${filtered.length} από ${items.length} παρατηρήσιμα συμβάντα`;
+    if (!filtered.length) {
+      host.appendChild(el("div", "empty-state", "Κανένα συμβάν δεν ταιριάζει με τα φίλτρα."));
+      return;
+    }
+    for (const item of filtered) {
+      const isNew = !state.demoMode && state.newActivityUids.has(item.uid);
+      host.appendChild(buildActivityRow(item, isNew));
+    }
+  }
+
+  function prependNewActivityItems(newItems) {
+    if (!newItems.length || state.activeTab !== "activity" || state.activitySubTab !== "feed") {
+      return;
+    }
+    const host = dom["act-list"];
+    const f = state.actFilters;
+    const q = foldGreek(f.search).trim();
+    const existingEmpty = host.querySelector(".empty-state");
+    let inserted = 0;
+    const frag = document.createDocumentFragment();
+    for (const item of newItems) {
+      if (!activityItemMatchesFilters(item, f, q)) {
+        continue;
+      }
+      if (host.querySelector(`[data-uid="${CSS.escape(item.uid)}"]`)) {
+        continue;
+      }
+      frag.appendChild(buildActivityRow(item, true));
+      inserted += 1;
+    }
+    if (inserted > 0) {
+      if (existingEmpty) {
+        clearNode(host);
+      }
+      host.insertBefore(frag, host.firstChild);
+      const total = ((state.snapshot && state.snapshot.live_activity) || []).length;
+      const shown = host.querySelectorAll(".act-row").length;
+      dom["act-count"].textContent = `${shown} από ${total} παρατηρήσιμα συμβάντα`;
+    }
+  }
+
+  function renderRecallInspector() {
+    const kpiHost = dom["recall-kpis"];
+    const availHost = dom["recall-availability-body"];
+    const recentHost = dom["recall-recent-host"];
+    const topHost = dom["recall-top-host"];
+    for (const h of [kpiHost, availHost, recentHost, topHost]) {
+      clearNode(h);
+    }
+    const rt = state.snapshot && state.snapshot.recall_telemetry;
+    if (!rt) {
+      availHost.appendChild(el("div", "empty-state", "Μη διαθέσιμη τηλεμετρία ανάκλησης."));
+      return;
+    }
+
+    const kpis = [
+      ["Μνήμες που ανακλήθηκαν", rt.facts_recalled_count, "facts με recall_count > 0", "kpi-accent"],
+      ["Σύνολο hits ανάκλησης", rt.total_recall_hits, "SUM(recall_count)", "kpi-active"],
+      ["Τελευταία ανάκληση", rt.last_recalled_at ? formatDate(rt.last_recalled_at) : "—", "Europe/Athens", "kpi-accent"],
+      ["Agent 1-hop recall", rt.recalled_1_hop === null || rt.recalled_1_hop === undefined ? "Δεν καταγράφηκε" : rt.recalled_1_hop, "relationship:recalled_1_hop", rt.recalled_1_hop ? "kpi-active" : "kpi-archived"],
+      ["Agent 2-hop recall", rt.recalled_2_hop === null || rt.recalled_2_hop === undefined ? "Δεν καταγράφηκε" : rt.recalled_2_hop, "relationship:recalled_2_hop", rt.recalled_2_hop ? "kpi-active" : "kpi-archived"],
+    ];
+    for (const [label, val, sub, cls] of kpis) {
+      const card = el("div", "kpi-card " + cls);
+      card.appendChild(el("span", "kpi-label", label));
+      card.appendChild(el("span", "kpi-value", String(val)));
+      card.appendChild(el("span", "kpi-sub", sub));
+      kpiHost.appendChild(card);
+    }
+
+    const split = el("div", "recall-split");
+    const avBox = el("div", "sub-list");
+    avBox.appendChild(el("h3", null, "Διαθέσιμα πεδία (υπάρχουσα βάση v3)"));
+    for (const f of rt.available_fields || []) {
+      avBox.appendChild(el("span", "pill mono", f));
+    }
+    split.appendChild(avBox);
+
+    const unBox = el("div", "sub-list");
+    unBox.appendChild(el("h3", null, "Μη διαθέσιμα πεδία (δεν αποθηκεύονται ακόμα)"));
+    for (const f of rt.unavailable_fields || []) {
+      unBox.appendChild(el("span", "badge badge-warn mono", f));
+    }
+    unBox.appendChild(el("div", "muted-note", "Για πλήρη επιθεώρηση per-turn ανάκλησης απαιτείται ελάχιστο Phase 4 instrumentation (bounded read-only ring table recall_events στο astakos-memory, χωρίς prompts)."));
+    split.appendChild(unBox);
+    availHost.appendChild(split);
+
+    function renderRecallList(host, rows) {
+      if (!rows.length) {
+        host.appendChild(el("div", "empty-state", "Δεν υπάρχουν καταγεγραμμένες ανακλήσεις."));
+        return;
+      }
+      const list = el("div", "recall-list");
+      for (const r of rows) {
+        const btn = el("button", "recall-item");
+        btn.type = "button";
+        const top = el("div", "fact-row-top");
+        top.appendChild(el("span", "badge badge-active", `×${r.recall_count}`));
+        top.appendChild(el("span", "pill", r.applicable_channel || "channel-neutral"));
+        if (r.entity) {
+          top.appendChild(el("span", "pill", r.entity));
+        }
+        top.appendChild(el("span", "muted-note", formatDate(r.last_recalled_at)));
+        btn.appendChild(top);
+        btn.appendChild(el("div", null, r.content_preview || r.id));
+        btn.addEventListener("click", () => jumpToFact(r.id));
+        list.appendChild(btn);
+      }
+      host.appendChild(list);
+    }
+
+    renderRecallList(recentHost, rt.recent_recalled || []);
+    renderRecallList(topHost, rt.top_recalled || []);
+  }
+
+  function renderActivitySection() {
+    const isFeed = state.activitySubTab === "feed";
+    dom["act-feed-view"].hidden = !isFeed;
+    dom["act-recall-view"].hidden = isFeed;
+    dom["act-sub-feed"].setAttribute("aria-pressed", isFeed ? "true" : "false");
+    dom["act-sub-feed"].className = isFeed ? "btn btn-primary" : "btn btn-secondary";
+    dom["act-sub-recall"].setAttribute("aria-pressed", isFeed ? "false" : "true");
+    dom["act-sub-recall"].className = isFeed ? "btn btn-secondary" : "btn btn-primary";
+    updateConnectionPill();
+    if (isFeed) {
+      renderActivityFeed();
+    } else {
+      renderRecallInspector();
+    }
+  }
+
   // ===== PHASE 1: MEMORY TIMELINE =====
 
   function renderTimeline() {
@@ -2872,6 +3392,7 @@
     const snap = state.snapshot;
     const curatorHost = dom["diag-curator-host"];
     const relHost = dom["diag-rel-host"];
+    const relQualityHost = dom["diag-rel-quality-host"];
     const relStatusHost = dom["diag-rel-status-host"];
     const brCandHost = dom["diag-bridge-candidates"];
     const brHoldHost = dom["diag-bridge-holds"];
@@ -2879,7 +3400,7 @@
     const brDlvHost = dom["diag-bridge-delivery"];
     const brHealthHost = dom["diag-bridge-health"];
 
-    for (const h of [curatorHost, relHost, relStatusHost, brCandHost, brHoldHost, brRecHost, brDlvHost, brHealthHost]) {
+    for (const h of [curatorHost, relHost, relQualityHost, relStatusHost, brCandHost, brHoldHost, brRecHost, brDlvHost, brHealthHost]) {
       clearNode(h);
     }
     if (!snap) {
@@ -2953,6 +3474,58 @@
       renderGroup("Κύκλος Ζωής & Ανάκληση (1/2-hop)", lifecycleKeys);
       renderGroup("Λοιποί Μετρητές", otherKeys);
       relHost.appendChild(wrap);
+    }
+
+    // Relationship Quality Monitor & Daily Trends (compatible denominators only)
+    const rq = snap.relationship_quality;
+    if (!rq || (!Object.keys(rq.counts || {}).length && !Object.keys(rq.other_counts || {}).length)) {
+      relQualityHost.appendChild(el("div", "empty-state", "Δεν υπάρχουν ακόμα μετρήσεις ποιότητας σχέσεων (relationship:*) στο curator_metrics."));
+    } else {
+      const rateGrid = el("div", "quality-rates-grid");
+      const fmtPct = (r) => (r === null || r === undefined) ? "μη διαθέσιμο (proposed=0)" : `${(r * 100).toFixed(1)}%`;
+      for (const [k, v, sub] of [
+        ["Δείγμα (proposed)", rq.sample_size, rq.small_sample ? "Μικρό δείγμα (<20) — ενδεικτικό μόνο" : "Επαρκές δείγμα"],
+        ["Απόρριψη Τεκμηρίωσης", fmtPct(rq.evidence_rejection_rate), "rejected_evidence / proposed"],
+        ["Επικύρωση Τεκμηρίωσης", fmtPct(rq.evidence_validation_rate), "evidence_validated / proposed"],
+      ]) {
+        const card = el("div", "kpi-card " + (rq.small_sample && k.startsWith("Δείγμα") ? "kpi-expired" : "kpi-accent"));
+        card.appendChild(el("span", "kpi-label", k));
+        card.appendChild(el("span", "kpi-value", String(v)));
+        card.appendChild(el("span", "kpi-sub", sub));
+        rateGrid.appendChild(card);
+      }
+      relQualityHost.appendChild(rateGrid);
+      relQualityHost.appendChild(el("div", "muted-note", rq.rate_note || ""));
+
+      const trends = snap.relationship_daily_trends || [];
+      const trendBox = el("div", "sub-list");
+      trendBox.appendChild(el("h3", null, `Ιστορική Τάση ανά Ημέρα (Europe/Athens · ${trends.length} ημέρες)`));
+      if (!trends.length) {
+        trendBox.appendChild(el("div", "muted-note", "Δεν υπάρχουν χρονοσημασμένες εγγραφές τάσης."));
+      } else {
+        const cols = Array.from(new Set(trends.flatMap((d) => Object.keys(d.counts || {})))).sort();
+        const tbl = el("table", "diag-table");
+        const thead = el("thead");
+        const htr = el("tr");
+        htr.appendChild(el("th", null, "Ημέρα"));
+        for (const c of cols) {
+          htr.appendChild(el("th", "mono", c));
+        }
+        thead.appendChild(htr);
+        tbl.appendChild(thead);
+        const tbody = el("tbody");
+        for (const d of trends) {
+          const tr = el("tr");
+          tr.appendChild(el("td", "mono", d.day));
+          for (const c of cols) {
+            tr.appendChild(el("td", null, String((d.counts && d.counts[c]) || 0)));
+          }
+          tbody.appendChild(tr);
+        }
+        tbl.appendChild(tbody);
+        trendBox.appendChild(tbl);
+      }
+      relQualityHost.appendChild(trendBox);
     }
 
     // Memory relationship statuses
@@ -3102,6 +3675,7 @@
   function renderAll() {
     updateBannersAndHeader();
     renderOverview();
+    renderActivitySection();
     renderBrowser();
     renderGraph();
     renderBridgeMonitor();
@@ -3121,6 +3695,7 @@
     }
     state.refreshInFlight = true;
     dom["refresh-btn"].disabled = true;
+    updateConnectionPill();
     try {
       const resp = await fetch("/api/state", {
         method: "GET",
@@ -3148,13 +3723,33 @@
         return;
       }
       const data = await resp.json();
+      const isInitial = !state.baselineLoaded;
+      const incoming = data.live_activity || [];
+      const newlySeen = [];
+      for (const item of incoming) {
+        if (!item.uid) continue;
+        if (!state.seenActivityUids.has(item.uid)) {
+          state.seenActivityUids.add(item.uid);
+          if (!isInitial) {
+            state.newActivityUids.add(item.uid);
+            newlySeen.push(item);
+          }
+        }
+      }
+      state.baselineLoaded = true;
       state.authFailed = false;
       state.staleError = "";
       state.liveSnapshot = data;
       state.lastRefreshedAt = new Date();
       if (!state.demoMode) {
         state.snapshot = data;
-        renderAll();
+        if (!isInitial && state.activeTab === "activity" && state.activitySubTab === "feed") {
+          // Incremental update: prepend only newly observed events without wiping scroll/filters.
+          updateBannersAndHeader();
+          prependNewActivityItems(newlySeen);
+        } else {
+          renderAll();
+        }
       }
     } catch (_) {
       state.staleError = "Αποτυχία σύνδεσης με τον τοπικό εξυπηρετητή Explorer.";
@@ -3162,6 +3757,7 @@
     } finally {
       state.refreshInFlight = false;
       dom["refresh-btn"].disabled = false;
+      updateConnectionPill();
     }
   }
 
@@ -3221,6 +3817,8 @@
       state.selectedBridgeStage = null;
       state.graphSelectedNode = null;
       state.graphSelectedEdgeId = null;
+      state.graphHighlightedPathEdgeIds.clear();
+      state.graphHighlightedPathNodeIds.clear();
       state.browserPage = 1;
       resetGraphView();
       if (next) {
@@ -3248,7 +3846,7 @@
     });
     for (const [id, key] of [
       ["browser-status", "status"], ["browser-type", "type"], ["browser-entity", "entity"],
-      ["browser-domain", "domain"], ["browser-origin", "origin"],
+      ["browser-domain", "domain"], ["browser-origin", "origin"], ["browser-channel", "channel"],
       ["browser-verification", "verification"], ["browser-sort", "sort"],
     ]) {
       dom[id].addEventListener("change", () => {
@@ -3260,13 +3858,50 @@
     dom["browser-reset"].addEventListener("click", () => {
       state.browserFilters = {
         search: "", status: "all", type: "all", entity: "all",
-        domain: "all", origin: "all", verification: "all", sort: "updated_desc",
+        domain: "all", origin: "all", channel: "all", verification: "all", sort: "updated_desc",
       };
       dom["browser-search"].value = "";
       dom["browser-status"].value = "all";
       dom["browser-sort"].value = "updated_desc";
       state.browserPage = 1;
       renderBrowser();
+    });
+
+    // Live Activity & Recall Inspector controls
+    dom["act-sub-feed"].addEventListener("click", () => {
+      state.activitySubTab = "feed";
+      renderActivitySection();
+    });
+    dom["act-sub-recall"].addEventListener("click", () => {
+      state.activitySubTab = "recall";
+      renderActivitySection();
+    });
+    dom["act-search"].addEventListener("input", () => {
+      state.actFilters.search = dom["act-search"].value;
+      renderActivityFeed();
+    });
+    for (const [id, key] of [
+      ["act-source", "source"], ["act-category", "category"],
+      ["act-channel", "channel"], ["act-recency", "recency"], ["act-severity", "severity"],
+    ]) {
+      dom[id].addEventListener("change", () => {
+        state.actFilters[key] = dom[id].value;
+        renderActivityFeed();
+      });
+    }
+    dom["act-clear-new"].addEventListener("click", () => {
+      state.newActivityUids.clear();
+      updateConnectionPill();
+      renderActivityFeed();
+    });
+    dom["act-reset"].addEventListener("click", () => {
+      state.actFilters = { search: "", source: "all", category: "all", channel: "all", recency: "all", severity: "all" };
+      dom["act-search"].value = "";
+      dom["act-source"].value = "all";
+      dom["act-category"].value = "all";
+      dom["act-recency"].value = "all";
+      dom["act-severity"].value = "all";
+      renderActivityFeed();
     });
     dom["browser-prev"].addEventListener("click", () => {
       if (state.browserPage > 1) {
@@ -3286,6 +3921,7 @@
     });
     for (const [id, key] of [
       ["bridge-status-filter", "status"], ["bridge-trigger-filter", "trigger"],
+      ["bridge-channel-filter", "channel"],
       ["bridge-delivery-filter", "delivery"], ["bridge-source-filter", "source"],
     ]) {
       dom[id].addEventListener("change", () => {
@@ -3294,7 +3930,7 @@
       });
     }
     dom["bridge-reset"].addEventListener("click", () => {
-      state.bridgeFilters = { search: "", status: "all", trigger: "all", delivery: "all", source: "all" };
+      state.bridgeFilters = { search: "", status: "all", trigger: "all", channel: "all", delivery: "all", source: "all" };
       dom["bridge-search"].value = "";
       dom["bridge-status-filter"].value = "all";
       dom["bridge-delivery-filter"].value = "all";
@@ -3336,6 +3972,18 @@
     });
     dom["graph-predicate"].addEventListener("change", () => {
       state.graphFilters.predicate = dom["graph-predicate"].value;
+      renderGraph();
+    });
+    dom["graph-channel"].addEventListener("change", () => {
+      state.graphFilters.channel = dom["graph-channel"].value;
+      renderGraph();
+    });
+    dom["graph-hop-mode"].addEventListener("change", () => {
+      state.graphFilters.hopMode = dom["graph-hop-mode"].value;
+      renderGraph();
+    });
+    dom["graph-show-historical"].addEventListener("change", () => {
+      state.graphFilters.showHistorical = dom["graph-show-historical"].checked;
       renderGraph();
     });
     dom["graph-show-isolated"].addEventListener("change", () => {
@@ -3438,6 +4086,7 @@
 
     document.addEventListener("visibilitychange", () => {
       schedulePolling();
+      updateConnectionPill();
       if (!document.hidden && state.autoRefresh && !state.demoMode && state.token) {
         fetchLiveSnapshot();
       }

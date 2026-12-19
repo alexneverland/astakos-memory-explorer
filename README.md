@@ -10,10 +10,12 @@
   - Ανοίγει την `$HERMES_HOME/astakos_memory/astakos_memory.db` (schema v3) και την `$HERMES_HOME/plugin-data/astakos-followup-bridge/bridge.db` (schema v6) με URI `?mode=ro`, `PRAGMA query_only=ON`, `PRAGMA trusted_schema=OFF` και ξεχωριστό `BEGIN` snapshot — χωρίς store constructors, migrations ή εγγραφές.
   - Οι δύο βάσεις διαβάζονται ανεξάρτητα· **δεν** υπάρχει ισχυρισμός cross-database atomic consistency.
   - Εάν η `bridge.db` λείπει, είναι μη αναγνώσιμη ή έχει μη υποστηριζόμενο schema, ο Memory Explorer παραμένει πλήρως λειτουργικός.
-- **Fail-Closed Εξουσιοδότηση**:
-  - Ενσωματώνει το εγκατεστημένο `plugins/astakos-memory/authz.py` (`sql_retrieval_filter`) για τον ένα ρυθμισμένο `desktop` ιδιοκτήτη με `verified_channel=None` (μόνο channel-neutral εγγραφές) και `session_id=""`.
-  - Στο Bridge φιλτράρει αυστηρά `profile_id`, `owner_user_id`, `visibility IN ('global','user_private')` και `COALESCE(TRIM(applicable_channel), '') = ''`. Υποθέσεις με περιορισμό καναλιού (`telegram`/`whatsapp`), ξένου ιδιοκτήτη, άλλου προφίλ ή `session` αποκλείονται πλήρως.
-  - Εάν η δεσμευμένη πηγή μνήμης (`bound_fact_id`) λείπει, είναι `forgotten` ή εκτός εξουσιοδότησης, ο Explorer αποκρύπτει fail-closed τα πεδία `title`, `last_sent_summary`, `bound_entity`, `bound_attribute`, `bound_slot_key`, `bound_fact_id` και `root_fact_id`.
+- **Αποκλειστικό Owner-Wide Scope (Φάση 3)**:
+  - Ο Explorer λειτουργεί ως ιδιωτική, τοπική κονσόλα διαχείρισης για τον επαληθευμένο ιδιοκτήτη — **όχι** ως συνομιλητικό κανάλι Hermes.
+  - Επικυρώνει αυστηρά το `owner-links.json` (`desktop` μοναδικός ιδιοκτήτης, κανάλια `telegram`/`whatsapp` προστίθενται **μόνο** αν αντιστοιχούν στον ίδιο ιδιοκτήτη).
+  - Συνδυάζει `authz.sql_read_filter` (με `session_id=""`, οπότε οι `session` εγγραφές αποκλείονται πάντα) με ρητή λίστα επαληθευμένων καναλιών `applicable_channel` και επανέλεγχο σε Python.
+  - Επιτρέπει προβολή των επαληθευμένων εγγραφών του ιδιοκτήτη σε `desktop`, `telegram` και λοιπά συνδεδεμένα κανάλια με φίλτρα καναλιού σε όλο το UI, διατηρώντας πλήρη απομόνωση ξένων ιδιοκτητών/προφίλ, αποκλεισμό περιεχομένου `forgotten` και fail-closed απόκρυψη πηγής.
+  - Δεν τροποποιεί την εξουσιοδότηση συνομιλητικής ανάκλησης στο Astakos Memory ή το Bridge.
 - **Αποκλεισμός `forgotten` & Μυστικών**:
   - Οι ξεχασμένες μνήμες εμφανίζονται **μόνο** ως συγκεντρωτικός αριθμός (`statuses.forgotten`, `relationship_statuses.forgotten`).
   - Τα `target_recipient`, `reservation_token`, `bridge_m5_grant`, `recipient`, raw `kv` tokens/nonces, prompts και raw cron tracebacks δεν εκτίθενται ποτέ.
@@ -67,9 +69,18 @@ python server.py --open
   python -m unittest discover -s tests -p "test_*.py" -v
   ```
 
+### Φάση 3 — Live Activity, Owner-wide Visibility & Relationship Quality
+1. **Owner-wide προβολή & φίλτρα καναλιού**: Προβολή όλων των επαληθευμένων καναλιών του ιδιοκτήτη (`channel-neutral`, `desktop`, `telegram`, κ.λπ.) σε Μνήμες, Γράφο, Bridge Monitor και Ζωντανή Δραστηριότητα, με ένδειξη `applicable_channel` διακριτή από το `origin_channel`.
+2. **Ζωντανή Δραστηριότητα (`Ροή Δραστηριότητας`)**: Χρονολογική ροή έως 300 συμβάντων με ντετερμινιστικά `uid` (χωρίς διπλοεγγραφές στο polling) από `curator_log`, `entity_relationships`, `curator_metrics`, Bridge `candidate_cases`, `followup_events`, `delivery_attempts` και `delivery_receipt_evidence`. Διακρίνει ρητά **«Ιστορικό»** από **«ΝΕΟ»** μετά την έναρξη του polling και προσθέτει incremental γραμμές χωρίς ανακατασκευή των υπολοίπων καρτελών.
+3. **Επιθεωρητής Ανάκλησης (Memory Recall Inspector)**: Εμφανίζει μόνο πραγματικά αποθηκευμένα δεδομένα schema v3 (`facts.recall_count`, `facts.last_recalled_at`, `recalled_1_hop`, `recalled_2_hop`) και δηλώνει ειλικρινά ποια per-turn πεδία δεν αποθηκεύονται ακόμα.
+4. **Αναβαθμισμένος Γράφος Γνώσης**: Εξερχόμενες vs εισερχόμενες σχέσεις, toggle ιστορικών/ληγμένων σχέσεων, φίλτρο καναλιού, χειροκίνητη εξερεύνηση **1-hop / 2-hop** με επισήμανση διαδρομής (ξεκάθαρα διαχωρισμένη από την πραγματική ανάκληση του agent).
+5. **Έλεγχος Ποιότητας Σχέσεων**: Όλοι οι πραγματικοί μετρητές από `store.py`, ποσοστά μόνο με συμβατό παρονομαστή (`proposed > 0`) με προειδοποίηση μικρού δείγματος, και ημερήσια ιστορική τάση από χρονοσημασμένες εγγραφές `curator_metrics`.
+6. **Ένδειξη κατάστασης σύνδεσης & polling**: `Συνδεδεμένο` / `Ανανέωση…` / `Παύση (κρυφή καρτέλα)` / `Ανεπίκαιρο` / `Αποσυνδεδεμένο (401)`.
+
 ## Περιορισμοί
 
-- Προβάλλονται μόνο channel-neutral εγγραφές· εγγραφές δεσμευμένες σε συγκεκριμένο κανάλι (`telegram` / `whatsapp`) αποκρύπτονται fail-closed επειδή η τοπική εφαρμογή δεν αποτελεί attested κανάλι Hermes.
-- Χωρίς εγγραφή, επεξεργασία, επαναπρογραμματισμό, ακύρωση ή αποστολή ειδοποιήσεων (αυστηρά read-only).
+- Τα per-turn retrieved fact IDs, retrieval method, semantic/lexical scores, traversed paths και ranking outcomes **δεν** αποθηκεύονται στο schema v3 του `astakos-memory` — εμφανίζονται ως μη διαθέσιμα (απαιτείται ελάχιστο Phase 4 instrumentation αν ζητηθεί).
+- Ανεξάρτητα read-only snapshots (όχι cross-DB transaction).
+- Χωρίς εγγραφή, επεξεργασία, επαναπρογραμματισμό, ακύρωση ή αποστολή ειδοποιήσεων.
 - Χωρίς απομακρυσμένη πρόσβαση, packaging/distribution ή εγκατάσταση εξωτερικών εξαρτήσεων.
 - Η αυτόματη κλήση `/favicon.ico` από τον browser επιστρέφει 404 (χωρίς λειτουργική επίπτωση).

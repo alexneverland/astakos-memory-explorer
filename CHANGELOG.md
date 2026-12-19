@@ -1,5 +1,26 @@
 # Changelog — Astakos Explorer
 
+## Phase 3 — Live Memory Activity & Owner-wide Visibility (`feat/phase3-live-memory-activity`)
+
+### Added
+- **Owner-wide inspection scope (`server.py`, `bridge_reader.py`)**:
+  - `OwnerInspectionScope` & αυστηρή επικύρωση του `owner-links.json` (`load_owner_inspection_scope`).
+  - Προσθήκη επαληθευμένων καναλιών του ίδιου ιδιοκτήτη (`desktop`, `telegram`, `whatsapp`) με σύνθεση `authz.sql_read_filter` (`session_id=""`) + parameterised `applicable_channel` allowlist + Python επανέλεγχο.
+  - Απομόνωση ξένων ιδιοκτητών, άλλων προφίλ, `session`, μη επαληθευμένων καναλιών, περιεχομένου `forgotten` και fail-closed source redaction.
+  - Διατήρηση συμβατότητας της channel-neutral `snapshot()` και `bridge_snapshot(..., verified_channels=None)`.
+- **Ζωντανή Δραστηριότητα & Επιθεωρητής Ανάκλησης (`static/index.html`, `static/style.css`, `static/app.js`, `server.py`)**:
+  - Ενοποιημένη ροή `live_activity` (έως 300 συμβάντα με ντετερμινιστικά `uid`) από `curator_log`, `entity_relationships`, `curator_metrics`, Bridge `candidate_cases`, `followup_events`, `delivery_attempts` και `delivery_receipt_evidence`.
+  - Διάκριση `Ιστορικό` vs `ΝΕΟ`, incremental prepend στο polling χωρίς διπλοεγγραφές, tab counter badge και ζωντανή ένδειξη κατάστασης σύνδεσης (`conn-pill`).
+  - `recall_telemetry`: πραγματικά `facts.recall_count`, `facts.last_recalled_at`, `recalled_1_hop`/`2_hop` και ρητή λίστα `unavailable_fields` (χωρίς επινοημένα scores/paths).
+- **Αναβαθμισμένος Γράφος Γνώσης**: `historical_relations`, toggle ιστορικών/ληγμένων, φίλτρο καναλιού, εισερχόμενες/εξερχόμενες σχέσεις, χειροκίνητη εξερεύνηση **1-hop / 2-hop** με επισήμανση διαδρομής και ειλικρινή διάκριση από το agent recall.
+- **Έλεγχος Ποιότητας Σχέσεων**: πραγματικά `relationship:*` metrics από `store.py`, ποσοστά μόνο με συμβατό παρονομαστή (`proposed > 0`) και ημερήσια ιστορική τάση (`relationship_daily_trends`).
+- **Φίλτρα καναλιού scope** σε Μνήμες, Γράφο, Bridge Monitor και Ζωντανή Δραστηριότητα.
+- **Tests (`tests/test_explorer.py`)**: owner-wide scope/fail-closed checks, unverified `whatsapp` denial, forgotten Telegram source redaction, historical/negated graph edges, zero-`proposed` rates, daily trends, unique UIDs across polls και performance benchmark (`1,000 facts / 300 rels / 500 mem_logs / 300 metrics / 100 followups / 500 br_events` — `826.2 ms`).
+
+### Changed
+- `server.py --check`: προσθήκη `verified_channels`, `fact_channels`, `relationship_quality_summary`, `recall_summary`, `live_activity_count` και Bridge `channels`.
+- `README.md`: τεκμηρίωση Φάσης 3 και περιορισμών τηλεμετρίας schema v3.
+
 ## Phase 2 — Bridge Monitor (`feat/phase2-bridge-monitor`)
 
 ### Added

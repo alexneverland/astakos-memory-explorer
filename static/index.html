@@ -18,6 +18,7 @@
       </div>
       <div class="meta-strip">
         <span id="scope-pill" class="pill">—</span>
+        <span id="conn-pill" class="pill pill-conn">Αναμονή</span>
         <span id="schema-pill" class="pill">Μνήμη v3</span>
         <span id="bridge-pill" class="pill">Bridge —</span>
         <span id="tz-pill" class="pill">Europe/Athens</span>
@@ -53,6 +54,7 @@
 
   <nav class="tab-nav" role="tablist" aria-label="Ενότητες Explorer">
     <button type="button" role="tab" class="tab-btn active" id="tab-overview" aria-selected="true" aria-controls="panel-overview" data-tab="overview">Επισκόπηση</button>
+    <button type="button" role="tab" class="tab-btn" id="tab-activity" aria-selected="false" aria-controls="panel-activity" data-tab="activity">Ζωντανή Δραστηριότητα <span id="activity-new-badge" class="tab-count-badge" hidden>0</span></button>
     <button type="button" role="tab" class="tab-btn" id="tab-browser" aria-selected="false" aria-controls="panel-browser" data-tab="browser">Μνήμες</button>
     <button type="button" role="tab" class="tab-btn" id="tab-graph" aria-selected="false" aria-controls="panel-graph" data-tab="graph">Γράφος Γνώσης</button>
     <button type="button" role="tab" class="tab-btn" id="tab-bridge" aria-selected="false" aria-controls="panel-bridge" data-tab="bridge">Bridge Monitor</button>
@@ -106,6 +108,112 @@
       </div>
     </section>
 
+    <!-- TAB: LIVE ACTIVITY & RECALL INSPECTOR (PHASE 3) -->
+    <section id="panel-activity" class="tab-panel" role="tabpanel" aria-labelledby="tab-activity" hidden>
+      <div class="subtab-bar">
+        <button type="button" id="act-sub-feed" class="btn btn-primary" aria-pressed="true">Ροή Δραστηριότητας</button>
+        <button type="button" id="act-sub-recall" class="btn btn-secondary" aria-pressed="false">Επιθεωρητής Ανάκλησης (Recall)</button>
+        <span id="act-poll-status" class="muted-note"></span>
+      </div>
+
+      <div id="act-feed-view" class="tab-panel-inner">
+        <div class="toolbar panel-card">
+          <div class="filter-row">
+            <label class="field-group grow">
+              <span>Αναζήτηση δραστηριότητας</span>
+              <input id="act-search" type="search" placeholder="Συμβάν, οντότητα, ID, αιτία…" autocomplete="off">
+            </label>
+            <label class="field-group">
+              <span>Πηγή</span>
+              <select id="act-source">
+                <option value="all">Όλες οι πηγές</option>
+                <option value="memory">Μνήμη (curator_log)</option>
+                <option value="relationships">Σχέσεις &amp; Επικύρωση</option>
+                <option value="bridge_candidates">Bridge Υποψήφιοι</option>
+                <option value="bridge">Bridge Υποθέσεις &amp; Αποστολές</option>
+              </select>
+            </label>
+            <label class="field-group">
+              <span>Κατηγορία</span>
+              <select id="act-category">
+                <option value="all">Όλες</option>
+                <option value="memory_create">Δημιουργία μνήμης</option>
+                <option value="memory_update">Ενημέρωση / Διαγραφή</option>
+                <option value="memory_split_merge">Split / Merge</option>
+                <option value="relationship_enrichment">Εμπλουτισμός σχέσεων</option>
+                <option value="relationship_validation">Επικύρωση / Απόρριψη σχέσεων</option>
+                <option value="relationship_lifecycle">Κύκλος ζωής σχέσεων</option>
+                <option value="bridge_candidate">Ανίχνευση υποψηφίων</option>
+                <option value="bridge_lifecycle">Προγραμματισμός &amp; Συμφιλίωση</option>
+                <option value="bridge_delivery">Αποστολές &amp; Αποδείξεις</option>
+              </select>
+            </label>
+            <label class="field-group">
+              <span>Κανάλι Scope</span>
+              <select id="act-channel"></select>
+            </label>
+            <label class="field-group">
+              <span>Εμφάνιση</span>
+              <select id="act-recency">
+                <option value="all">Όλα (ιστορικά &amp; νέα)</option>
+                <option value="new">Μόνο νέα μετά το polling</option>
+                <option value="historical">Μόνο ιστορικά (baseline)</option>
+              </select>
+            </label>
+            <label class="field-group">
+              <span>Σοβαρότητα</span>
+              <select id="act-severity">
+                <option value="all">Όλες</option>
+                <option value="info">info</option>
+                <option value="warning">warning</option>
+                <option value="error">error</option>
+              </select>
+            </label>
+            <div class="field-actions">
+              <button id="act-clear-new" type="button" class="btn btn-small">Εκκαθάριση νέων</button>
+              <button id="act-reset" type="button" class="btn btn-small">Καθαρισμός</button>
+            </div>
+          </div>
+          <div class="toolbar-footer">
+            <span id="act-count" class="muted-note">0 συμβάντα</span>
+            <span class="muted-note">Ώρα Europe/Athens · Τα «ΝΕΟ» συμβάντα εντοπίζονται από το polling χωρίς διπλοεγγραφές.</span>
+          </div>
+        </div>
+
+        <div id="act-list" class="panel-card timeline-list"></div>
+      </div>
+
+      <div id="act-recall-view" class="tab-panel-inner" hidden>
+        <div class="kpi-grid" id="recall-kpis"></div>
+
+        <article class="panel-card banner-info-card">
+          <div class="card-header">
+            <h2>Διαθέσιμη vs Μη Διαθέσιμη Τηλεμετρία Ανάκλησης (Schema v3)</h2>
+            <span class="muted-note">Χωρίς επινοημένα scores, αιτιολογήσεις ή διαδρομές</span>
+          </div>
+          <div id="recall-availability-body"></div>
+        </article>
+
+        <div class="diag-grid">
+          <article class="panel-card">
+            <div class="card-header">
+              <h2>Πρόσφατες Ανακλήσεις (facts.last_recalled_at)</h2>
+              <span class="muted-note">Εξουσιοδοτημένες μνήμες ιδιοκτήτη</span>
+            </div>
+            <div id="recall-recent-host"></div>
+          </article>
+
+          <article class="panel-card">
+            <div class="card-header">
+              <h2>Συχνότερες Ανακλήσεις (facts.recall_count)</h2>
+              <span class="muted-note">Συνολικές καταγεγραμμένες ανακλήσεις</span>
+            </div>
+            <div id="recall-top-host"></div>
+          </article>
+        </div>
+      </div>
+    </section>
+
     <!-- TAB 2: MEMORY BROWSER -->
     <section id="panel-browser" class="tab-panel" role="tabpanel" aria-labelledby="tab-browser" hidden>
       <div class="toolbar panel-card">
@@ -142,6 +250,10 @@
           <label class="field-group">
             <span>Πηγή / Κανάλι Προέλευσης</span>
             <select id="browser-origin"></select>
+          </label>
+          <label class="field-group">
+            <span>Κανάλι Scope</span>
+            <select id="browser-channel"></select>
           </label>
           <label class="field-group">
             <span>Επιβεβαίωση</span>
@@ -198,6 +310,22 @@
             <span>Σχέση (Predicate)</span>
             <select id="graph-predicate"></select>
           </label>
+          <label class="field-group">
+            <span>Κανάλι Scope</span>
+            <select id="graph-channel"></select>
+          </label>
+          <label class="field-group">
+            <span>Εύρος Εξερεύνησης</span>
+            <select id="graph-hop-mode">
+              <option value="all">Όλος ο γράφος</option>
+              <option value="1">Γειτονιά 1-hop επιλεγμένης</option>
+              <option value="2">Διαδρομές 2-hop επιλεγμένης</option>
+            </select>
+          </label>
+          <label class="toggle-chip">
+            <input id="graph-show-historical" type="checkbox">
+            <span>Ιστορικές / ληγμένες σχέσεις</span>
+          </label>
           <label class="toggle-chip">
             <input id="graph-show-isolated" type="checkbox" checked>
             <span>Απομονωμένες τρέχουσες οντότητες</span>
@@ -213,8 +341,11 @@
           <span class="legend-item"><i class="dot dot-isolated"></i> Απομονωμένη οντότητα (τρέχουσα)</span>
           <span class="legend-item"><i class="line line-positive"></i> Ρητή θετική σχέση</span>
           <span class="legend-item"><i class="line line-negated"></i> Ρητή άρνηση (negated)</span>
+          <span class="legend-item"><i class="line line-historical"></i> Ιστορική / ληγμένη</span>
+          <span class="legend-item"><i class="line line-path"></i> Χειροκίνητη διαδρομή (όχι agent recall)</span>
           <span id="graph-summary" class="muted-note"></span>
         </div>
+        <div id="graph-recall-note" class="muted-note graph-honesty-note"></div>
       </div>
 
       <div id="graph-empty-banner" class="banner banner-info" hidden>
@@ -303,6 +434,10 @@
               <select id="bridge-trigger-filter"></select>
             </label>
             <label class="field-group">
+              <span>Κανάλι Scope</span>
+              <select id="bridge-channel-filter"></select>
+            </label>
+            <label class="field-group">
               <span>Κατάσταση Αποστολής</span>
               <select id="bridge-delivery-filter">
                 <option value="all">Όλες</option>
@@ -332,7 +467,7 @@
           </div>
           <div class="toolbar-footer">
             <span id="bridge-count" class="muted-note">0 υποθέσεις</span>
-            <span class="muted-note">Channel-neutral εξουσιοδοτημένη προβολή · κανάλια με περιορισμό αποκρύπτονται fail-closed.</span>
+            <span class="muted-note">Owner-wide προβολή επαληθευμένων καναλιών ιδιοκτήτη · μη επαληθευμένα/ξένα/session αποκλείονται fail-closed.</span>
           </div>
         </div>
 
@@ -453,6 +588,14 @@
             <span class="muted-note">SUM(ops_applied) ανά outcome</span>
           </div>
           <div id="diag-rel-host"></div>
+        </article>
+
+        <article class="panel-card diag-full">
+          <div class="card-header">
+            <h2>Έλεγχος Ποιότητας Σχέσεων &amp; Ιστορική Τάση</h2>
+            <span class="muted-note">Συμβατοί παρονομαστές &amp; χρονοσημασμένες μετρήσεις curator_metrics</span>
+          </div>
+          <div id="diag-rel-quality-host"></div>
         </article>
 
         <article class="panel-card diag-full">

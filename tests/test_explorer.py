@@ -743,10 +743,16 @@ class BridgeMonitorTests(unittest.TestCase):
         self.assertTrue(br["independent_snapshot"])
         self.assertEqual(br["db_health"]["quick_check"], "ok")
 
-        # Only channel-neutral owner followups in this profile
+        # Owner-wide verified channels (desktop + telegram) expose owner's telegram followup,
+        # while foreign owner, wrong profile, and session followups remain strictly excluded.
         ids = {f["id"] for f in br["followups"]}
-        self.assertEqual(ids, {"fu-ok", "fu-split", "fu-unc", "fu-forg", "fu-sup", "fu-miss"})
+        self.assertEqual(ids, {"fu-ok", "fu-split", "fu-unc", "fu-forg", "fu-sup", "fu-miss", "fu-tg-only"})
         by_id = {f["id"]: f for f in br["followups"]}
+        self.assertEqual(by_id["fu-tg-only"]["applicable_channel"], "telegram")
+        self.assertTrue(by_id["fu-tg-only"]["source_authorized"])
+        self.assertEqual(by_id["fu-tg-only"]["bound_fact_id"], "f-tg-secret")
+        self.assertEqual(snap["verified_channels"], ["desktop", "telegram"])
+        self.assertEqual(br["verified_channels"], ["desktop", "telegram"])
 
         # Redacted sources (forgotten and missing)
         for fid in ("fu-forg", "fu-miss"):
@@ -766,13 +772,13 @@ class BridgeMonitorTests(unittest.TestCase):
         self.assertEqual(by_id["fu-sup"]["source_state"], "superseded")
         self.assertEqual(by_id["fu-sup"]["source_superseded_by"], "f-active-1")
 
-        # Revision drift + split/merge links (unauthorized merged_source scrubbed)
+        # Revision drift + split/merge links (verified telegram merged_source is accessible)
         self.assertEqual(by_id["fu-split"]["source_state"], "revision_changed")
         link_roles = {lk["role"]: lk for lk in by_id["fu-split"]["fact_links"]}
         self.assertTrue(link_roles["split_candidate"]["accessible"])
         self.assertEqual(link_roles["split_candidate"]["fact_id"], "f-active-iso")
-        self.assertFalse(link_roles["merged_source"]["accessible"])
-        self.assertIsNone(link_roles["merged_source"]["fact_id"])
+        self.assertTrue(link_roles["merged_source"]["accessible"])
+        self.assertEqual(link_roles["merged_source"]["fact_id"], "f-tg-secret")
 
         # Restore divergence hold detected
         self.assertTrue(by_id["fu-unc"]["has_restore_hold"])
@@ -787,18 +793,19 @@ class BridgeMonitorTests(unittest.TestCase):
             "att-unc": "uncertain_unconfirmed",
             "att-ref": "refused",
             "att-fail": "failed",
+            "att-tg": "confirmed",
         })
-        self.assertEqual(br["delivery_counters"]["confirmed"], 1)
+        self.assertEqual(br["delivery_counters"]["confirmed"], 2)
         self.assertEqual(br["delivery_counters"]["attempted_unconfirmed"], 2)
         self.assertEqual(br["delivery_counters"]["uncertain_unconfirmed"], 1)
         self.assertEqual(br["delivery_counters"]["refused"], 1)
         self.assertEqual(br["delivery_counters"]["failed"], 1)
         self.assertEqual(br["delivery_counters"]["late_timeout_report"], 1)
 
-        # Reservation omits hidden followup ID and token
+        # Reservation now sees both authorized followups (hidden count 0) and omits token
         self.assertEqual(br["reservation"]["status"], "quarantined")
-        self.assertEqual(br["reservation"]["followup_ids"], ["fu-unc"])
-        self.assertEqual(br["reservation"]["hidden_followup_count"], 1)
+        self.assertEqual(set(br["reservation"]["followup_ids"]), {"fu-unc", "fu-tg-only"})
+        self.assertEqual(br["reservation"]["hidden_followup_count"], 0)
 
         # Operational mode, warnings, cron, and review telemetry
         self.assertEqual(br["operational_mode"]["mode"], "live")
@@ -814,8 +821,8 @@ class BridgeMonitorTests(unittest.TestCase):
         serialized = json.dumps(snap, ensure_ascii=False)
         for sentinel in (
             "FORGOTTEN_SENTINEL_NEVER_SHOW", "FORGOTTEN_FU_TITLE_SENTINEL", "FORGOTTEN_FU_SUMMARY_SENTINEL",
-            "FORGOTTEN_SLOT_EVENT_SENTINEL", "MISSING_FACT_TITLE_SENTINEL", "TG_RESTRICTED_FU_SENTINEL",
-            "TG_ONLY_EVENT_SENTINEL", "FOREIGN_FU_SENTINEL", "OTHER_PROF_FU_SENTINEL", "SESSION_FU_SENTINEL",
+            "FORGOTTEN_SLOT_EVENT_SENTINEL", "MISSING_FACT_TITLE_SENTINEL",
+            "FOREIGN_FU_SENTINEL", "OTHER_PROF_FU_SENTINEL", "SESSION_FU_SENTINEL",
             "RECIPIENT_PHONE_SENTINEL", "RESERVATION_TOKEN_SENTINEL", "GRANT_SECRET_SENTINEL",
             "NONCE_SECRET_SENTINEL", "CRON_PROMPT_SENTINEL", "RAW_EXEC_TRACEBACK_SENTINEL",
             "SECRET_EXTRA_KEY", "sk-proj-1234567890abcdefghijklmnop", "telegram:123456",
@@ -904,6 +911,254 @@ class BridgeMonitorTests(unittest.TestCase):
             self.assertNotIn(forbidden, app_js)
         for forbidden_html in ("onclick=", "onchange=", "style=", "<script>"):
             self.assertNotIn(forbidden_html, index_html)
+
+
+    def test_static_assets_have_no_unsafe_dom_or_inline_handlers(self):
+        static_dir = ROOT / "static"
+        app_js = (static_dir / "app.js").read_text(encoding="utf-8")
+        index_html = (static_dir / "index.html").read_text(encoding="utf-8")
+        for forbidden in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(", "localStorage"):
+            self.assertNotIn(forbidden, app_js)
+        for forbidden_html in ("onclick=", "onchange=", "style=", "<script>"):
+            self.assertNotIn(forbidden_html, index_html)
+
+
+class Phase3OwnerWideAndActivityTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if SOURCE_AUTHZ is None:
+            raise RuntimeError("Could not locate astakos_memory/authz.py for synthetic fixture tests.")
+
+    def _make_home(self, owner_links: dict):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        home = Path(tmp.name)
+        (home / "plugins" / "astakos-memory").mkdir(parents=True)
+        shutil.copy2(SOURCE_AUTHZ, home / "plugins" / "astakos-memory" / "authz.py")
+        (home / "astakos_memory").mkdir(parents=True)
+        (home / "astakos_memory" / "owner-links.json").write_text(json.dumps(owner_links), encoding="utf-8")
+        return home
+
+    def test_owner_wide_missing_ambiguous_and_foreign_owner_links_fail_closed(self):
+        # Missing desktop owner
+        h1 = self._make_home({"telegram": {"111": "owner-1"}})
+        with self.assertRaises(ValueError):
+            server.load_owner_inspection_scope(h1)
+
+        # Ambiguous multiple desktop owners
+        h2 = self._make_home({"desktop": {"a": "owner-1", "b": "owner-2"}})
+        with self.assertRaises(ValueError):
+            server.load_owner_inspection_scope(h2)
+
+        # Invalid transport key
+        h3 = self._make_home({"desktop": {"local": "owner-1"}, "discord": {"9": "owner-1"}})
+        with self.assertRaises(ValueError):
+            server.load_owner_inspection_scope(h3)
+
+        # Foreign owner on whatsapp must NOT add whatsapp to verified_channels!
+        h4 = self._make_home({"desktop": {"local": "owner-1"}, "telegram": {"123": "owner-1"}, "whatsapp": {"999": "owner-2"}})
+        _, _, scope = server.load_owner_inspection_scope(h4)
+        self.assertEqual(scope.verified_channels, frozenset({"desktop", "telegram"}))
+
+    def test_owner_wide_unverified_channel_and_forgotten_telegram_redaction(self):
+        home = self._make_home({"desktop": {"local": "owner-1"}, "telegram": {"123": "owner-1"}, "whatsapp": {"999": "owner-2"}})
+        policy, ctx, scope = server.load_owner_inspection_scope(home)
+        mdb = home / "astakos_memory" / "astakos_memory.db"
+        _create_schema_v3_db(mdb, ctx.profile_id)
+        now = "2026-12-18T12:00:00+00:00"
+        mconn = sqlite3.connect(str(mdb))
+        try:
+            # Add unverified whatsapp fact & forgotten telegram fact
+            mconn.execute(
+                "INSERT INTO facts (id,profile_id,owner_user_id,visibility,scope,session_id,applicable_channel,origin_channel,"
+                "memory_type,slot_key,entity,entity_id,attribute,domain,content,status,revision,observed_at,valid_from,created_at,updated_at,recall_count,last_recalled_at) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                ("f-wa-unauth", ctx.profile_id, "owner-1", "user_private", "", "", "whatsapp", "whatsapp",
+                 "fact", "", "Wa", "ent-wa", "", "ops", "UNVERIFIED_WA_SENTINEL", "active", 1, now, now, now, now, 3, now),
+            )
+            mconn.execute(
+                "INSERT INTO facts (id,profile_id,owner_user_id,visibility,scope,session_id,applicable_channel,origin_channel,"
+                "memory_type,slot_key,entity,entity_id,attribute,domain,content,status,revision,observed_at,valid_from,created_at,updated_at) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                ("f-tg-forg", ctx.profile_id, "owner-1", "user_private", "", "", "telegram", "telegram",
+                 "fact", "", "TgForg", "ent-tf", "", "ops", "TG_FORGOTTEN_SENTINEL", "forgotten", 1, now, now, now, now),
+            )
+            # Add historical superseded relationship + channel-restricted telegram relationship + forgotten relationship
+            mconn.execute(
+                "INSERT INTO entity_relationships (id,profile_id,subject_entity_id,subject_name,predicate,object_entity_id,object_name,"
+                "source_fact_id,confidence,polarity,status,valid_from,valid_until,visibility,session_id,owner_user_id,applicable_channel,created_at,updated_at) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                ("r-hist", ctx.profile_id, "ent-vortex", "Vortex", "hosted_on", "ent-orion", "Orion",
+                 "f-sup-1", 0.9, "positive", "superseded", "2026-12-01T10:00:00+00:00", now, "user_private", "", "owner-1", None, now, now),
+            )
+            mconn.execute(
+                "INSERT INTO entity_relationships (id,profile_id,subject_entity_id,subject_name,predicate,object_entity_id,object_name,"
+                "source_fact_id,confidence,polarity,status,valid_from,valid_until,visibility,session_id,owner_user_id,applicable_channel,created_at,updated_at) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                ("r-wa-unauth", ctx.profile_id, "ent-wa", "Wa", "uses", "ent-atlas", "Atlas",
+                 "f-wa-unauth", 0.9, "positive", "active", now, None, "user_private", "", "owner-1", "whatsapp", now, now),
+            )
+            mconn.execute(
+                "INSERT INTO curator_metrics (ts,profile_id,outcome,latency_ms,ops_applied) VALUES (?,?,?,?,?)",
+                ("2026-12-17T12:00:00+00:00", ctx.profile_id, "relationship:recalled_1_hop", 0.0, 4),
+            )
+            mconn.execute(
+                "INSERT INTO curator_metrics (ts,profile_id,outcome,latency_ms,ops_applied) VALUES (?,?,?,?,?)",
+                ("2026-12-17T12:00:00+00:00", ctx.profile_id, "relationship:recalled_2_hop", 0.0, 2),
+            )
+            mconn.commit()
+        finally:
+            mconn.close()
+
+        bdb = home / "plugin-data" / "astakos-followup-bridge" / "bridge.db"
+        _create_bridge_v6_db(bdb, ctx.profile_id)
+        bconn = sqlite3.connect(str(bdb))
+        try:
+            # Add unverified whatsapp followup and telegram followup bound to forgotten telegram fact
+            bconn.execute(
+                "INSERT INTO followups VALUES (" + ",".join("?" for _ in range(42)) + ")",
+                ("fu-wa-unauth", "kwa", ctx.profile_id, "owner-1", "user_private", "whatsapp", "whatsapp", "whatsapp",
+                 "f-wa-unauth", "f-wa-unauth", 1, "", _sha256("x"), now, None, "Wa", "", "UNVERIFIED_WA_FU_SENTINEL",
+                 "scheduled_recheck", "{}", None, None, "Europe/Athens", now, None, "active", "", "", 0, 2,
+                 None, None, None, None, "", 0, None, None, 0, 1, now, now),
+            )
+            bconn.execute(
+                "INSERT INTO followups VALUES (" + ",".join("?" for _ in range(42)) + ")",
+                ("fu-tg-forg", "ktgf", ctx.profile_id, "owner-1", "user_private", "telegram", "telegram", "telegram",
+                 "f-tg-forg", "f-tg-forg", 1, "secret.tg", _sha256("x"), now, None, "TgForg", "", "TG_FORG_FU_SENTINEL",
+                 "scheduled_recheck", "{}", None, None, "Europe/Athens", now, None, "active", "", "", 0, 2,
+                 None, None, None, None, "", 0, None, None, 0, 1, now, now),
+            )
+            bconn.commit()
+        finally:
+            bconn.close()
+
+        snap = server.home_snapshot(home, now="2026-12-18T15:00:00+00:00")
+        raw = json.dumps(snap, ensure_ascii=False)
+        for bad in ("UNVERIFIED_WA_SENTINEL", "UNVERIFIED_WA_FU_SENTINEL", "TG_FORGOTTEN_SENTINEL", "TG_FORG_FU_SENTINEL"):
+            self.assertNotIn(bad, raw)
+
+        # Telegram followup bound to forgotten fact is visible as redacted entry (title=None)
+        fu_map = {f["id"]: f for f in snap["bridge"]["followups"]}
+        self.assertIn("fu-tg-forg", fu_map)
+        self.assertFalse(fu_map["fu-tg-forg"]["source_authorized"])
+        self.assertIsNone(fu_map["fu-tg-forg"]["title"])
+        self.assertNotIn("fu-wa-unauth", fu_map)
+
+        # Historical relations include superseded & expired, exclude forgotten & whatsapp
+        hist_ids = {r["id"] for r in snap["historical_relations"]}
+        self.assertIn("r-hist", hist_ids)
+        self.assertIn("r-exp", hist_ids)
+        self.assertNotIn("r-forg", hist_ids)
+        self.assertNotIn("r-wa-unauth", hist_ids)
+
+        # Active relations include verified telegram r-tg
+        self.assertIn("r-tg", {r["id"] for r in snap["relations"]})
+
+        # Relationship quality rates & daily trends
+        rq = snap["relationship_quality"]
+        self.assertEqual(rq["sample_size"], 3)
+        self.assertAlmostEqual(rq["evidence_rejection_rate"], round(1 / 3, 4))
+        self.assertEqual(len(snap["relationship_daily_trends"]), 2)
+        self.assertEqual(
+            [d["day"] for d in snap["relationship_daily_trends"]],
+            ["2026-12-17", "2026-12-18"],
+        )
+
+        # Recall telemetry honesty
+        rt = snap["recall_telemetry"]
+        self.assertEqual(rt["recalled_1_hop"], 4)
+        self.assertEqual(rt["recalled_2_hop"], 2)
+        self.assertIn("semantic_and_lexical_scores", rt["unavailable_fields"])
+        self.assertIn("traversed_relationship_paths", rt["unavailable_fields"])
+
+        # Live activity UIDs are unique across repeated polls
+        snap2 = server.home_snapshot(home, now="2026-12-18T15:00:05+00:00")
+        uids1 = [x["uid"] for x in snap["live_activity"]]
+        uids2 = [x["uid"] for x in snap2["live_activity"]]
+        self.assertEqual(len(uids1), len(set(uids1)))
+        self.assertEqual(uids1, uids2)
+
+        # Verify channel-neutral bridge_snapshot backward compatibility
+        mem_neutral = server.snapshot(mdb, policy, ctx, now="2026-12-18T15:00:00+00:00")
+        br_neutral = bridge_reader.bridge_snapshot(home, mem_neutral, policy, ctx, now="2026-12-18T15:00:00+00:00")
+        self.assertNotIn("fu-tg-only", {f["id"] for f in br_neutral["followups"]})
+
+    def test_relationship_quality_zero_proposed_returns_none_rates(self):
+        rq = server._build_relationship_quality({"rejected_shape": 2})
+        self.assertEqual(rq["sample_size"], 0)
+        self.assertIsNone(rq["evidence_rejection_rate"])
+        self.assertIsNone(rq["evidence_validation_rate"])
+        self.assertIsNone(rq["rate_denominator"])
+
+    def test_large_synthetic_dataset_performance_bounded(self):
+        home = self._make_home({"desktop": {"local": "owner-1"}, "telegram": {"123": "owner-1"}})
+        policy, ctx, _ = server.load_owner_inspection_scope(home)
+        mdb = home / "astakos_memory" / "astakos_memory.db"
+        _create_schema_v3_db(mdb, ctx.profile_id)
+        now = "2026-12-18T12:00:00+00:00"
+        mconn = sqlite3.connect(str(mdb))
+        try:
+            mconn.executemany(
+                "INSERT INTO facts (id,profile_id,owner_user_id,visibility,scope,session_id,applicable_channel,origin_channel,"
+                "memory_type,slot_key,entity,entity_id,attribute,domain,content,status,revision,observed_at,valid_from,created_at,updated_at,recall_count,last_recalled_at) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                [
+                    (f"bf-{i}", ctx.profile_id, "owner-1", "user_private", "", "", "telegram" if i % 5 == 0 else None,
+                     "desktop", "fact", f"slot.{i}", f"Entity{i % 50}", f"ent-{i % 50}", "attr", "perf",
+                     f"Synthetic performance fact {i}", "active", 1, now, now, now, now, i % 10, now if i % 3 == 0 else None)
+                    for i in range(1000)
+                ],
+            )
+            mconn.executemany(
+                "INSERT INTO entity_relationships (id,profile_id,subject_entity_id,subject_name,predicate,object_entity_id,object_name,"
+                "source_fact_id,confidence,polarity,status,valid_from,valid_until,visibility,session_id,owner_user_id,applicable_channel,created_at,updated_at) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                [
+                    (f"br-{i}", ctx.profile_id, f"ent-{i % 50}", f"Entity{i % 50}", "links_to", f"ent-{(i + 1) % 50}", f"Entity{(i + 1) % 50}",
+                     f"bf-{i}", 0.9, "negated" if i % 7 == 0 else "positive", "active", now, None, "user_private", "", "owner-1", None, now, now)
+                    for i in range(300)
+                ],
+            )
+            mconn.executemany(
+                "INSERT INTO curator_log (ts,profile_id,action,target_id,source,reason) VALUES (?,?,?,?,?,?)",
+                [(now, ctx.profile_id, "ADD", f"bf-{i}", "curator", "ok") for i in range(500)],
+            )
+            mconn.executemany(
+                "INSERT INTO curator_metrics (ts,profile_id,outcome,latency_ms,ops_applied) VALUES (?,?,?,?,?)",
+                [(now, ctx.profile_id, "relationship:proposed" if i % 2 == 0 else "relationship:evidence_validated", 0.0, 1) for i in range(300)],
+            )
+            mconn.commit()
+        finally:
+            mconn.close()
+
+        bdb = home / "plugin-data" / "astakos-followup-bridge" / "bridge.db"
+        _create_bridge_v6_db(bdb, ctx.profile_id, empty=True)
+        bconn = sqlite3.connect(str(bdb))
+        try:
+            bconn.executemany(
+                "INSERT INTO followups VALUES (" + ",".join("?" for _ in range(42)) + ")",
+                [
+                    (f"pfu-{i}", f"pk-{i}", ctx.profile_id, "owner-1", "user_private", "desktop", "telegram" if i % 4 == 0 else None, "telegram",
+                     f"bf-{i}", f"bf-{i}", 1, "", _sha256(f"Synthetic performance fact {i}"), now, None,
+                     f"Entity{i % 50}", "attr", f"Perf followup {i}", "scheduled_recheck", "{}", None, None, "Europe/Athens",
+                     now, None, "active", "", "", 0, 2, None, None, None, None, "", 0, None, None, 0, 1, now, now)
+                    for i in range(100)
+                ],
+            )
+            bconn.executemany(
+                "INSERT INTO followup_events (followup_id,ts_utc,event_type,actor,source_channel,old_status,new_status,detail_json) VALUES (?,?,?,?,?,?,?,?)",
+                [(f"pfu-{i % 100}", now, "CREATED", "candidate_processor", "desktop", None, "active", "{}") for i in range(500)],
+            )
+            bconn.commit()
+        finally:
+            bconn.close()
+
+        snap = server.home_snapshot(home, now=now)
+        total_ms = snap["duration_ms"] + snap["bridge"]["duration_ms"]
+        print(f"\n[PERF 1000 facts / 300 rels / 500 mem_logs / 300 metrics / 100 followups / 500 br_events] memory={snap['duration_ms']}ms bridge={snap['bridge']['duration_ms']}ms total={total_ms:.1f}ms")
+        self.assertLess(total_ms, 1500.0)
+        self.assertEqual(len(snap["live_activity"]), server.ACTIVITY_LIMIT)
 
 
 if __name__ == "__main__":
