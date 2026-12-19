@@ -508,7 +508,10 @@ class Phase4RecallTraceExplorerTests(unittest.TestCase):
         alt_home = Path(tempfile.mkdtemp())
         self.addCleanup(lambda: shutil.rmtree(alt_home, ignore_errors=True))
         junc_dir = alt_home / "astakos_memory"
-        subprocess.run(["cmd", "/c", "mklink", "/J", str(junc_dir), str(junc_target)], check=True, capture_output=True)
+        if os.name == "nt":
+            subprocess.run(["cmd", "/c", "mklink", "/J", str(junc_dir), str(junc_target)], check=True, capture_output=True)
+        else:
+            junc_dir.symlink_to(junc_target, target_is_directory=True)
         res = recall_trace_reader.recall_traces_snapshot(
             alt_home, {"facts": [], "relations": [], "historical_relations": []},
             self._ctx(prof), verified_channels={"desktop"},
