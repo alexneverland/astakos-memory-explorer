@@ -7,6 +7,7 @@
   - Restrict `upcoming_actions` strictly to `actionable_scheduled` items (excluding `uncertain_sent`, exhausted-budget `sends_count >= max_sends`, restore holds, and policy-expired rows).
   - Categorize `EVENT_POLICY_EXPIRED` and `STALE_INACTIVITY_EXPIRED` under `reconciliation`, add safe detail scalars (`event_policy_expiry`, `inactivity_days`, `cleanup_tier`, `predecessor_followup_id`, `prior_lifetime_sends`), and format `event_policy_expiry` in `Europe/Athens`.
   - **Codex review hardening**: Align `_classify_operational_bucket()` (and JS fallback/badges) with `SendGate.evaluate_followup()` boundaries — past `bound_valid_until_utc`, past `deadline_utc` (respecting `deadline_no_reply` + `send_on_deadline_passed`), malformed or past `event_policy_expiry`, future `bound_valid_from_utc`, `restore_divergence`, and `'uncertain'` delivery attempt rows. Expose `pending_expiry_reconcile` for open items awaiting reconciler expiry.
+  - **SendGate timestamp & lifetime-ceiling parity**: Add strict `_parse_aware_utc_dt()` matching `SendGate` verbatim so offsetless `event_policy_expiry` timestamps fail closed as `expired_or_archived` (never `actionable_scheduled` or `upcoming_actions`). Add read-only `_cumulative_lifetime_sends_ro()` (`LIFETIME_MAX_SENDS = 10`) counting committed sends plus `'claimed'`/`'uncertain'` attempts across generations so legacy rows over the ceiling classify as `awaiting_outcome_exhausted`.
 
 ## 1.0.0-rc.1 - 2026-12-19
 

@@ -219,6 +219,62 @@ class TestOperationalBuckets(unittest.TestCase):
         self.assertEqual(by_id["fu_dl_send"]["operational_bucket"], "actionable_scheduled")
         self.assertEqual([u["followup_id"] for u in snap["upcoming_actions"]], ["fu_dl_send"])
 
+    def test_blocker4_offsetless_event_policy_expiry_fails_closed_matching_send_gate(self) -> None:
+        """Offsetless future event_policy_expiry must fail closed as expired_or_archived matching SendGate."""
+        for fid in ("e_naive", "e_aware_fut", "e_aware_z_past", "e_malformed"):
+            self._seed_fact(fid)
+        self._seed_fu(
+            "fu_naive", "e_naive", status="active",
+            condition={"category": "appointment", "event_policy_expiry": "2099-12-31T10:00:00"},
+        )
+        self._seed_fu(
+            "fu_aware_fut", "e_aware_fut", status="active",
+            condition={"category": "appointment", "event_policy_expiry": "2099-12-31T10:00:00+02:00"},
+        )
+        self._seed_fu(
+            "fu_aware_z_past", "e_aware_z_past", status="active",
+            condition={"category": "appointment", "event_policy_expiry": "2026-12-22T09:00:00Z"},
+        )
+        self._seed_fu(
+            "fu_malformed", "e_malformed", status="active",
+            condition={"category": "appointment", "event_policy_expiry": "2099-99-99"},
+        )
+        snap = bridge_reader.bridge_snapshot(
+            self.home, {"status": "ok", "facts": []}, self.policy, self.ctx,
+            now="2026-12-22T10:00:00+00:00", verified_channels=("desktop", "telegram"),
+        )
+        by_id = {f["id"]: f for f in snap["followups"]}
+        self.assertEqual(by_id["fu_naive"]["operational_bucket"], "expired_or_archived")
+        self.assertTrue(by_id["fu_naive"]["policy_expired"])
+        self.assertIsNone(by_id["fu_naive"]["condition"]["event_policy_expiry"])
+        self.assertEqual(by_id["fu_aware_z_past"]["operational_bucket"], "expired_or_archived")
+        self.assertEqual(by_id["fu_malformed"]["operational_bucket"], "expired_or_archived")
+        # Positive control: aware future stays actionable
+        self.assertEqual(by_id["fu_aware_fut"]["operational_bucket"], "actionable_scheduled")
+        self.assertEqual([u["followup_id"] for u in snap["upcoming_actions"]], ["fu_aware_fut"])
+        self.assertEqual(snap["delivery_counters"]["actionable_scheduled"], 1)
+
+    def test_cumulative_lifetime_ceiling_legacy_row_bucketed_as_exhausted(self) -> None:
+        """Legacy row with max_sends=15, sends_count=10 (or cumulative 10 across generations) is awaiting_outcome_exhausted."""
+        for fid in ("c_leg_10", "c_gen1", "c_gen2"):
+            self._seed_fact(fid)
+        self._seed_fu("fu_leg_10", "c_leg_10", status="active", sends_count=10, max_sends=15)
+        self._seed_fu("fu_gen1", "c_gen1", status="expired", sends_count=9, max_sends=9)
+        self._seed_fu(
+            "fu_gen2", "c_gen2", status="active", sends_count=1, max_sends=3,
+            condition={"predecessor_followup_id": "fu_gen1"},
+        )
+        snap = bridge_reader.bridge_snapshot(
+            self.home, {"status": "ok", "facts": []}, self.policy, self.ctx,
+            now="2026-12-22T10:00:00+00:00", verified_channels=("desktop", "telegram"),
+        )
+        by_id = {f["id"]: f for f in snap["followups"]}
+        self.assertEqual(by_id["fu_leg_10"]["operational_bucket"], "awaiting_outcome_exhausted")
+        self.assertTrue(by_id["fu_leg_10"]["budget_exhausted"])
+        self.assertEqual(by_id["fu_gen2"]["operational_bucket"], "awaiting_outcome_exhausted")
+        self.assertTrue(by_id["fu_gen2"]["budget_exhausted"])
+        self.assertEqual(snap["upcoming_actions"], [])
+
 
 if __name__ == "__main__":
     unittest.main()

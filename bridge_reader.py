@@ -15,6 +15,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 BRIDGE_PLUGIN_ID = "astakos-followup-bridge"
 SUPPORTED_BRIDGE_SCHEMA = 6
+LIFETIME_MAX_SENDS = 10
 FOLLOWUP_LIMIT = 1000
 EVENT_LIMIT = 500
 ATTEMPT_LIMIT = 1000
@@ -218,6 +219,22 @@ def athens_tz() -> tzinfo:
         return ZoneInfo("Europe/Athens")
     except ZoneInfoNotFoundError:
         return _ATHENS_FALLBACK
+
+
+def _parse_aware_utc_dt(value: Any) -> datetime | None:
+    """Strict aware-timestamp parser matching Bridge SendGate._parse_aware_utc_dt verbatim."""
+    if not isinstance(value, str):
+        return None
+    raw = value.strip()
+    if not raw:
+        return None
+    try:
+        dt = datetime.fromisoformat(raw)
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        return None
+    return dt.astimezone(timezone.utc)
 
 
 def parse_instant(value: Any) -> datetime | None:
@@ -734,6 +751,68 @@ OPERATIONAL_BUCKETS = (
 )
 
 
+def _cumulative_lifetime_sends_ro(
+    all_fus: list[dict[str, Any]],
+    attempts_by_fu: dict[str, list[dict[str, Any]]],
+    fu: dict[str, Any],
+) -> int:
+    """Read-only cumulative committed + in-flight/uncertain sends across an episode's generations."""
+    prof = str(fu.get("profile_id") or "")
+    owner = str(fu.get("owner_user_id") or "")
+    ch = str(fu.get("delivery_channel") or "")
+    dk = str(fu.get("dedup_key") or "")
+    by_id: dict[str, dict[str, Any]] = {}
+    by_dk: dict[str, list[dict[str, Any]]] = {}
+    by_pred: dict[str, list[dict[str, Any]]] = {}
+    for row in all_fus:
+        if (
+            str(row.get("profile_id") or "") != prof
+            or str(row.get("owner_user_id") or "") != owner
+            or str(row.get("delivery_channel") or "") != ch
+        ):
+            continue
+        rid = str(row.get("id") or "")
+        if not rid:
+            continue
+        by_id[rid] = row
+        rdk = str(row.get("dedup_key") or "")
+        if rdk:
+            by_dk.setdefault(rdk, []).append(row)
+        cond = _safe_json_obj(row.get("condition_json"))
+        pred = str(cond.get("predecessor_followup_id") or "").strip()
+        if pred:
+            by_pred.setdefault(pred, []).append(row)
+
+    seen: dict[str, int] = {}
+    queue: list[dict[str, Any]] = []
+    if fu.get("id") and str(fu["id"]) in by_id:
+        queue.append(by_id[str(fu["id"])])
+    if dk:
+        queue.extend(by_dk.get(dk, ()))
+
+    while queue and len(seen) < 64:
+        cur = queue.pop(0)
+        rid = str(cur.get("id") or "")
+        if not rid or rid in seen:
+            continue
+        seen[rid] = max(0, int(cur.get("sends_count") or 0))
+        cond = _safe_json_obj(cur.get("condition_json"))
+        pred = str(cond.get("predecessor_followup_id") or "").strip()
+        if pred and pred in by_id and pred not in seen:
+            queue.append(by_id[pred])
+        for child in by_pred.get(rid, ()):
+            cid = str(child.get("id") or "")
+            if cid and cid not in seen:
+                queue.append(child)
+
+    total = sum(seen.values())
+    for rid in seen:
+        for att in attempts_by_fu.get(rid, ()):
+            if str(att.get("status") or "") in {"claimed", "uncertain"}:
+                total += 1
+    return total
+
+
 def _classify_operational_bucket(
     status: str,
     sends_count: int,
@@ -745,6 +824,7 @@ def _classify_operational_bucket(
     deadline_expired: bool = False,
     policy_expired: bool = False,
     future_valid: bool = False,
+    budget_exhausted: bool | None = None,
 ) -> str:
     """Classify a follow-up into one mutually exclusive operational bucket aligned with SendGate."""
     if status == "expired":
@@ -762,7 +842,8 @@ def _classify_operational_bucket(
     if status in {"proposed", "blocked", "needs_recheck", "needs_rebind_review"} or future_valid:
         return "held_or_blocked"
     if status == "active":
-        if max_sends > 0 and sends_count >= max_sends:
+        exhausted = budget_exhausted if budget_exhausted is not None else (max_sends > 0 and sends_count >= max_sends)
+        if exhausted:
             return "awaiting_outcome_exhausted"
         return "actionable_scheduled"
     return "held_or_blocked"
@@ -1379,7 +1460,11 @@ def bridge_snapshot(
                 "category": cond.get("category") if isinstance(cond.get("category"), str) else None,
                 "bridge_m4_review": cond.get("bridge_m4_review") is True,
                 "bridge_m4_enrollment": cond.get("bridge_m4_enrollment") if isinstance(cond.get("bridge_m4_enrollment"), (str, bool, int)) else None,
-                "event_policy_expiry": to_athens_iso(cond.get("event_policy_expiry")),
+                "event_policy_expiry": (
+                    _parse_aware_utc_dt(cond.get("event_policy_expiry")).astimezone(athens_tz()).isoformat()
+                    if _parse_aware_utc_dt(cond.get("event_policy_expiry")) is not None
+                    else None
+                ),
                 "binding_field_path": str(binding_rule.get("field_path")) if binding_rule and isinstance(binding_rule.get("field_path"), str) else None,
                 "has_dependency_rule": isinstance(cond.get("dependency"), dict) or bool(r.get("dependency_followup_id") or r.get("dependency_fact_id")),
             }
@@ -1418,9 +1503,14 @@ def bridge_snapshot(
             deadline_dt = parse_instant(r.get("deadline_utc"))
             deadline_expired = bool(deadline_dt is not None and deadline_dt <= now_dt and not send_on_deadline)
             raw_policy_exp = cond.get("event_policy_expiry")
-            policy_expiry_dt = parse_instant(raw_policy_exp) if raw_policy_exp is not None else None
+            policy_expiry_dt = _parse_aware_utc_dt(raw_policy_exp) if raw_policy_exp is not None else None
             policy_expired = bool(raw_policy_exp is not None and (policy_expiry_dt is None or policy_expiry_dt <= now_dt))
-            budget_exhausted = bool(max_sends_val > 0 and sends_count_val >= max_sends_val)
+            # Match SendGate cumulative lifetime send ceiling (<= 10) across episode generations.
+            cum_sends = _cumulative_lifetime_sends_ro(raw_fus, attempts_by_fu, r)
+            budget_exhausted = bool(
+                cum_sends >= LIFETIME_MAX_SENDS
+                or (max_sends_val > 0 and sends_count_val >= max_sends_val)
+            )
             op_bucket = _classify_operational_bucket(
                 st,
                 sends_count_val,
@@ -1431,6 +1521,7 @@ def bridge_snapshot(
                 deadline_expired=deadline_expired,
                 policy_expired=policy_expired,
                 future_valid=future_valid,
+                budget_exhausted=budget_exhausted,
             )
             pending_expiry_reconcile = bool(st in OPEN_STATUSES and op_bucket == "expired_or_archived")
             operational_buckets[op_bucket] = operational_buckets.get(op_bucket, 0) + 1
