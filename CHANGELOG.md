@@ -1,5 +1,12 @@
 # Changelog — Astakos Explorer
 
+## [Unreleased]
+
+- **Bridge operational state buckets (`bridge_reader.py`, `static/index.html`, `static/app.js`)**:
+  - Add mutually exclusive read-only `operational_buckets` (`actionable_scheduled`, `awaiting_outcome_exhausted`, `uncertain_review`, `held_or_blocked`, `expired_or_archived`, `completed`, `cancelled`) to snapshots, `safe_check_summary`, Overview Bridge summary, Bridge Monitor KPIs, filters, and item/detail badges.
+  - Restrict `upcoming_actions` strictly to `actionable_scheduled` items (excluding `uncertain_sent`, exhausted-budget `sends_count >= max_sends`, restore holds, and policy-expired rows).
+  - Categorize `EVENT_POLICY_EXPIRED` and `STALE_INACTIVITY_EXPIRED` under `reconciliation`, add safe detail scalars (`event_policy_expiry`, `inactivity_days`, `cleanup_tier`, `predecessor_followup_id`, `prior_lifetime_sends`), and format `event_policy_expiry` in `Europe/Athens`.
+
 ## 1.0.0-rc.1 - 2026-12-19
 
 First public release candidate covering Phases 1-4.

@@ -58,6 +58,8 @@ RECONCILIATION_EVENTS = frozenset({
     "RESTORE_DIVERGENCE_RESOLVED_NEEDS_RECHECK",
     "RESTORE_DIVERGENCE_CANCELLED",
     "DEADLINE_EXPIRED",
+    "EVENT_POLICY_EXPIRED",
+    "STALE_INACTIVITY_EXPIRED",
 })
 HOLD_EVENT_TYPES = frozenset({
     "BINDING_FIELD_INVALID",
@@ -97,6 +99,11 @@ SAFE_EVENT_DETAIL_SCALARS = frozenset({
     "message_id",
     "lease_generation",
     "lease_until_utc",
+    "event_policy_expiry",
+    "inactivity_days",
+    "cleanup_tier",
+    "predecessor_followup_id",
+    "prior_lifetime_sends",
 })
 SAFE_EVENT_FACT_ID_KEYS = frozenset({
     "bound_fact_id",
@@ -689,7 +696,7 @@ def _sanitize_event_detail(
             if isinstance(val, (int, float, bool)) or val is None:
                 out[key] = val
             elif isinstance(val, str):
-                if key in {"next_eval_at_utc", "deadline_utc", "valid_until", "lease_until_utc"}:
+                if key in {"next_eval_at_utc", "deadline_utc", "valid_until", "lease_until_utc", "event_policy_expiry"}:
                     out[key] = to_athens_iso(val) or _clean_text(val, redact_fn, max_len=64)
                 else:
                     out[key] = _clean_text(val, redact_fn, max_len=140)
@@ -714,6 +721,45 @@ def _event_severity(event_type: str) -> str:
     if any(tok in et for tok in ("UNCERTAIN", "RESTORE", "INVALID", "HELD", "EXPIRED", "QUARANTINE", "DRIFT", "SPLIT", "REFUSED")):
         return "warning"
     return "info"
+
+
+OPERATIONAL_BUCKETS = (
+    "actionable_scheduled",
+    "awaiting_outcome_exhausted",
+    "uncertain_review",
+    "held_or_blocked",
+    "expired_or_archived",
+    "completed",
+    "cancelled",
+)
+
+
+def _classify_operational_bucket(
+    status: str,
+    sends_count: int,
+    max_sends: int,
+    *,
+    has_restore_hold: bool,
+    policy_expired: bool,
+) -> str:
+    """Classify a follow-up into one mutually exclusive operational bucket (read-only)."""
+    if status == "uncertain_sent":
+        return "uncertain_review"
+    if status == "completed":
+        return "completed"
+    if status == "cancelled":
+        return "cancelled"
+    if status == "expired":
+        return "expired_or_archived"
+    if status in {"proposed", "blocked", "needs_recheck", "needs_rebind_review"} or has_restore_hold:
+        return "held_or_blocked"
+    if status == "active":
+        if policy_expired:
+            return "held_or_blocked"
+        if max_sends > 0 and sends_count >= max_sends:
+            return "awaiting_outcome_exhausted"
+        return "actionable_scheduled"
+    return "held_or_blocked"
 
 
 def _event_category(event_type: str) -> str:
@@ -1261,6 +1307,8 @@ def bridge_snapshot(
         # Build sanitized followup objects with strict source-fact fail-closed redaction.
         status_counts: dict[str, int] = {}
         channel_counts: dict[str, int] = {}
+        operational_buckets: dict[str, int] = {k: 0 for k in OPERATIONAL_BUCKETS}
+        delivery_counters["actionable_scheduled"] = 0
         followups_out: list[dict[str, Any]] = []
         upcoming_actions: list[dict[str, Any]] = []
         source_redacted_count = 0
@@ -1350,6 +1398,21 @@ def bridge_snapshot(
 
             last_sent_msg_id = r.get("last_sent_msg_id")
             safe_last_msg_id = last_sent_msg_id if _is_valid_message_id(last_sent_msg_id, contains_secret_fn) else None
+            sends_count_val = int(r.get("sends_count") or 0)
+            max_sends_val = int(r.get("max_sends") or 0)
+            policy_expiry_dt = parse_instant(cond.get("event_policy_expiry"))
+            policy_expired = bool(policy_expiry_dt is not None and policy_expiry_dt <= now_dt)
+            budget_exhausted = bool(max_sends_val > 0 and sends_count_val >= max_sends_val)
+            op_bucket = _classify_operational_bucket(
+                st,
+                sends_count_val,
+                max_sends_val,
+                has_restore_hold=has_restore_hold,
+                policy_expired=policy_expired,
+            )
+            operational_buckets[op_bucket] = operational_buckets.get(op_bucket, 0) + 1
+            if op_bucket == "actionable_scheduled" and r.get("next_eval_at_utc"):
+                delivery_counters["actionable_scheduled"] += 1
 
             fu_obj = {
                 "id": fid,
@@ -1358,6 +1421,9 @@ def bridge_snapshot(
                 "origin_channel": r.get("origin_channel") or "",
                 "delivery_channel": r.get("delivery_channel") or "",
                 "status": st,
+                "operational_bucket": op_bucket,
+                "budget_exhausted": budget_exhausted,
+                "policy_expired": policy_expired,
                 "is_open": st in OPEN_STATUSES,
                 "close_reason": _clean_text(r.get("close_reason"), redact_fn, max_len=120),
                 "closed_from_channel": r.get("closed_from_channel") or "",
@@ -1407,12 +1473,13 @@ def bridge_snapshot(
                 "updated_at": to_athens_iso(r.get("updated_at_utc")),
             }
             followups_out.append(fu_obj)
-            if st in OPEN_STATUSES and fu_obj["next_eval_at"]:
+            if op_bucket == "actionable_scheduled" and fu_obj["next_eval_at"]:
                 upcoming_actions.append({
                     "followup_id": fid,
                     "title": title,
                     "title_redacted": not src_ok,
                     "status": st,
+                    "operational_bucket": op_bucket,
                     "applicable_channel": app_ch,
                     "trigger_kind": fu_obj["trigger_kind"],
                     "delivery_channel": fu_obj["delivery_channel"],
@@ -1460,6 +1527,7 @@ def bridge_snapshot(
             "operational_mode": operational_mode,
             "cron": cron,
             "statuses": status_counts,
+            "operational_buckets": operational_buckets,
             "channels": channel_counts,
             "followups": followups_out,
             "upcoming_actions": upcoming_actions,
@@ -1513,6 +1581,7 @@ def safe_check_summary(bridge_snap: dict[str, Any]) -> dict[str, Any]:
         "cron_status": cron.get("last_status") if cron.get("available") else "unavailable",
         "verified_channels": bridge_snap.get("verified_channels") or [],
         "statuses": bridge_snap.get("statuses"),
+        "operational_buckets": bridge_snap.get("operational_buckets") or {},
         "channels": bridge_snap.get("channels") or {},
         "delivery_counters": bridge_snap.get("delivery_counters"),
         "candidates_detected": cand.get("detected") if cand.get("available") else None,

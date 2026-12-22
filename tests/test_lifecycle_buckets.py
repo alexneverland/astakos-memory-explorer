@@ -1,0 +1,169 @@
+"""Tests for Explorer operational buckets, upcoming_actions hygiene, and expiry event telemetry."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+import shutil
+import sqlite3
+import sys
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+import bridge_reader  # noqa: E402
+import server  # noqa: E402
+from tests.test_explorer import (  # noqa: E402
+    SOURCE_AUTHZ,
+    _create_bridge_v6_db,
+    _create_schema_v3_db,
+    _write_bridge_config,
+)
+
+
+class TestOperationalBuckets(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.home = Path(self._tmp.name)
+        (self.home / "plugins" / "astakos-memory").mkdir(parents=True)
+        shutil.copy2(SOURCE_AUTHZ, self.home / "plugins" / "astakos-memory" / "authz.py")
+        (self.home / "astakos_memory").mkdir(parents=True)
+        _write_bridge_config(self.home)
+        policy, ctx = server.load_scope(self.home)
+        self.policy = policy
+        self.ctx = ctx
+        self.profile_id = ctx.profile_id
+        self.mem_db = self.home / "astakos_memory" / "astakos_memory.db"
+        self.bridge_db = self.home / "plugin-data" / "astakos-followup-bridge" / "bridge.db"
+        _create_schema_v3_db(self.mem_db, self.profile_id)
+        _create_bridge_v6_db(self.bridge_db, self.profile_id, empty=True)
+
+    def _seed_fact(self, fid: str, *, owner: str = "owner-1", content: str = "Authorized tournament fact") -> None:
+        conn = sqlite3.connect(str(self.mem_db))
+        try:
+            conn.execute(
+                """INSERT INTO facts (
+                       id, profile_id, owner_user_id, visibility, scope, session_id,
+                       applicable_channel, origin_channel, memory_type, slot_key, entity, attribute,
+                       content, status, revision, observed_at, valid_from, created_at, updated_at
+                   ) VALUES (?, ?, ?, 'user_private', 'global', '', NULL, 'telegram', 'fact', ?, 'Ent', 'attr', ?, 'active', 1, '2026-12-15T10:00:00+00:00', '2026-12-15T10:00:00+00:00', '2026-12-15T10:00:00+00:00', '2026-12-15T10:00:00+00:00')""",
+                (fid, self.profile_id, owner, f"slot.{fid}", content),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+    def _seed_fu(
+        self,
+        fu_id: str,
+        fact_id: str,
+        *,
+        status: str = "active",
+        sends_count: int = 0,
+        max_sends: int = 1,
+        next_eval: str = "2026-12-23T10:00:00+00:00",
+        condition: dict | None = None,
+        close_reason: str = "",
+        event_type: str | None = None,
+        event_detail: dict | None = None,
+    ) -> None:
+        conn = sqlite3.connect(str(self.bridge_db))
+        try:
+            conn.execute(
+                """INSERT INTO followups (
+                       id, dedup_key, profile_id, owner_user_id, visibility, origin_channel,
+                       applicable_channel, delivery_channel, root_fact_id, bound_fact_id, bound_revision,
+                       bound_slot_key, bound_content_sha256, title, trigger_kind, condition_json,
+                       timezone, next_eval_at_utc, status, close_reason, sends_count, max_sends,
+                       created_at_utc, updated_at_utc
+                   ) VALUES (?, ?, ?, 'owner-1', 'user_private', 'telegram', NULL, 'telegram', ?, ?, 1, ?, 'sha', ?, 'scheduled_recheck', ?, 'Europe/Athens', ?, ?, ?, ?, ?, '2026-12-15T10:00:00+00:00', '2026-12-18T10:00:00+00:00')""",
+                (
+                    fu_id, f"dk-{fu_id}", self.profile_id, fact_id, fact_id,
+                    f"slot.{fact_id}", f"Title {fu_id}", json.dumps(condition or {}),
+                    next_eval, status, close_reason, sends_count, max_sends,
+                ),
+            )
+            if event_type:
+                conn.execute(
+                    """INSERT INTO followup_events (
+                           followup_id, ts_utc, event_type, actor, source_channel, old_status, new_status, detail_json
+                       ) VALUES (?, '2026-12-19T08:00:00+00:00', ?, 'reconciler', 'telegram', 'active', ?, ?)""",
+                    (fu_id, event_type, status, json.dumps(event_detail or {})),
+                )
+            conn.commit()
+        finally:
+            conn.close()
+
+    def test_operational_buckets_and_upcoming_actions_filtering(self) -> None:
+        for fid in ("f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8"):
+            self._seed_fact(fid)
+
+        self._seed_fu("fu_actionable", "f1", status="active", sends_count=0, max_sends=2)
+        self._seed_fu("fu_exhausted", "f2", status="active", sends_count=1, max_sends=1)
+        self._seed_fu("fu_uncertain", "f3", status="uncertain_sent", sends_count=1, max_sends=2)
+        self._seed_fu("fu_blocked", "f4", status="blocked", sends_count=0, max_sends=1)
+        self._seed_fu(
+            "fu_policy_past", "f5", status="active", sends_count=0, max_sends=1,
+            condition={"category": "appointment", "event_policy_expiry": "2026-12-19T07:30:00+00:00"},
+        )
+        self._seed_fu(
+            "fu_expired", "f6", status="expired", sends_count=1, max_sends=1,
+            close_reason="event_policy_boundary_passed",
+            event_type="EVENT_POLICY_EXPIRED",
+            event_detail={"reason": "event_policy_boundary_passed", "event_policy_expiry": "2026-12-19T07:30:00+00:00"},
+        )
+        self._seed_fu("fu_completed", "f7", status="completed", sends_count=1, max_sends=1, close_reason="confirmed_completion")
+        self._seed_fu("fu_cancelled", "f8", status="cancelled", sends_count=0, max_sends=1, close_reason="owner_cancelled")
+
+        snap = bridge_reader.bridge_snapshot(
+            self.home, {"status": "ok", "facts": []}, self.policy, self.ctx,
+            now="2026-12-22T10:00:00+00:00", verified_channels=("desktop", "telegram"),
+        )
+        self.assertEqual(snap["status"], "ok")
+        self.assertEqual(snap["operational_buckets"], {
+            "actionable_scheduled": 1,
+            "awaiting_outcome_exhausted": 1,
+            "uncertain_review": 1,
+            "held_or_blocked": 2,
+            "expired_or_archived": 1,
+            "completed": 1,
+            "cancelled": 1,
+        })
+        # upcoming_actions MUST include ONLY actionable_scheduled
+        upcoming_ids = [item["followup_id"] for item in snap["upcoming_actions"]]
+        self.assertEqual(upcoming_ids, ["fu_actionable"])
+        self.assertEqual(snap["delivery_counters"]["actionable_scheduled"], 1)
+
+        # EVENT_POLICY_EXPIRED categorized as reconciliation with safe detail scalar
+        ev = [e for e in snap["events"] if e["event_type"] == "EVENT_POLICY_EXPIRED"][0]
+        self.assertEqual(ev["category"], "reconciliation")
+        self.assertEqual(ev["detail"]["event_policy_expiry"], "2026-12-19T09:30:00+02:00")
+
+        # safe_check_summary exposes operational_buckets cleanly without titles/content
+        summary = bridge_reader.safe_check_summary(snap)
+        self.assertEqual(summary["operational_buckets"]["awaiting_outcome_exhausted"], 1)
+        self.assertNotIn("Title fu_actionable", json.dumps(summary))
+
+    def test_stale_inactivity_event_categorized(self) -> None:
+        self._seed_fact("f_stale")
+        self._seed_fu(
+            "fu_stale", "f_stale", status="expired", sends_count=0, max_sends=1,
+            close_reason="stale_temporary_inactive",
+            event_type="STALE_INACTIVITY_EXPIRED",
+            event_detail={"cleanup_tier": "temporary", "inactivity_days": 7},
+        )
+        snap = bridge_reader.bridge_snapshot(
+            self.home, {"status": "ok", "facts": []}, self.policy, self.ctx,
+            now="2026-12-22T10:00:00+00:00", verified_channels=("desktop", "telegram"),
+        )
+        ev = [e for e in snap["events"] if e["event_type"] == "STALE_INACTIVITY_EXPIRED"][0]
+        self.assertEqual(ev["category"], "reconciliation")
+        self.assertEqual(ev["detail"]["cleanup_tier"], "temporary")
+        self.assertEqual(ev["detail"]["inactivity_days"], 7)
+
+
+if __name__ == "__main__":
+    unittest.main()

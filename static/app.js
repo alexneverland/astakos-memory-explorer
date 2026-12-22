@@ -262,6 +262,42 @@
     return "badge " + (allowed.has(status) ? "badge-" + status : "badge-neutral");
   }
 
+  const OPERATIONAL_BUCKET_LABELS = {
+    actionable_scheduled: ["Ενεργό προγρ.", "badge-active"],
+    awaiting_outcome_exhausted: ["Αναμονή έκβασης", "badge-warn"],
+    uncertain_review: ["Αβέβαιη αποστολή", "badge-error"],
+    held_or_blocked: ["Hold / Rebind", "badge-warn"],
+    expired_or_archived: ["Ληγμένο / Αρχειοθ.", "badge-neutral"],
+    completed: ["Ολοκληρωμένο", "badge-active"],
+    cancelled: ["Ακυρωμένο", "badge-neutral"],
+  };
+
+  function operationalBucketOf(fu) {
+    if (fu && fu.operational_bucket) {
+      return fu.operational_bucket;
+    }
+    const st = (fu && fu.status) || "";
+    if (st === "uncertain_sent") return "uncertain_review";
+    if (st === "completed") return "completed";
+    if (st === "cancelled") return "cancelled";
+    if (st === "expired") return "expired_or_archived";
+    if (["proposed", "blocked", "needs_recheck", "needs_rebind_review"].includes(st) || (fu && fu.has_restore_hold)) {
+      return "held_or_blocked";
+    }
+    if (st === "active") {
+      if (fu && fu.policy_expired) return "held_or_blocked";
+      if (fu && fu.max_sends > 0 && fu.sends_count >= fu.max_sends) return "awaiting_outcome_exhausted";
+      return "actionable_scheduled";
+    }
+    return "held_or_blocked";
+  }
+
+  function operationalBucketBadge(fu) {
+    const key = operationalBucketOf(fu);
+    const pair = OPERATIONAL_BUCKET_LABELS[key] || [key || "—", "badge-neutral"];
+    return el("span", "badge " + pair[1], pair[0]);
+  }
+
   function deliveryBadge(stateKey) {
     const pair = DELIVERY_LABELS[stateKey] || [stateKey || "—", "badge-neutral"];
     return el("span", "badge " + pair[1], pair[0]);
@@ -775,6 +811,15 @@
           },
         },
         statuses: { active: 2, uncertain_sent: 1, needs_rebind_review: 1, completed: 1, cancelled: 1 },
+        operational_buckets: {
+          actionable_scheduled: 2,
+          awaiting_outcome_exhausted: 0,
+          uncertain_review: 1,
+          held_or_blocked: 1,
+          expired_or_archived: 0,
+          completed: 1,
+          cancelled: 1,
+        },
         followups: [
           {
             id: "demo-fu-1",
@@ -782,6 +827,9 @@
             origin_channel: "desktop",
             delivery_channel: "telegram",
             status: "active",
+            operational_bucket: "actionable_scheduled",
+            budget_exhausted: false,
+            policy_expired: false,
             is_open: true,
             close_reason: "",
             closed_from_channel: "",
@@ -1109,10 +1157,8 @@
           },
         ],
         upcoming_actions: [
-          { followup_id: "demo-fu-2", title: "Επιβεβαίωση tunnel routing gateway Cedar", title_redacted: false, status: "uncertain_sent", trigger_kind: "waiting_external", delivery_channel: "telegram", next_eval_at: "2026-12-18T18:00:00+02:00", deadline: "2026-12-21T20:00:00+02:00", is_due: true, sends_count: 1, max_sends: 2, latest_delivery_state: "uncertain_unconfirmed", source_authorized: true },
-          { followup_id: "demo-fu-1", title: "Έλεγχος μετεγκατάστασης Vortex στον Atlas", title_redacted: false, status: "active", trigger_kind: "scheduled_recheck", delivery_channel: "telegram", next_eval_at: "2026-12-18T21:00:00+02:00", deadline: "2026-12-20T20:00:00+02:00", is_due: false, sends_count: 1, max_sends: 2, latest_delivery_state: "confirmed", source_authorized: true },
-          { followup_id: "demo-fu-3", title: "Αναθεώρηση μετά από split εξάρτησης Nimbus", title_redacted: false, status: "needs_rebind_review", trigger_kind: "dependency_gate", delivery_channel: "telegram", next_eval_at: "2026-12-19T10:00:00+02:00", deadline: null, is_due: false, sends_count: 0, max_sends: 2, latest_delivery_state: "scheduled", source_authorized: true },
-          { followup_id: "demo-fu-5", title: null, title_redacted: true, status: "active", trigger_kind: "scheduled_recheck", delivery_channel: "telegram", next_eval_at: "2026-12-19T14:00:00+02:00", deadline: null, is_due: false, sends_count: 0, max_sends: 2, latest_delivery_state: "scheduled", source_authorized: false },
+          { followup_id: "demo-fu-1", title: "Έλεγχος μετεγκατάστασης Vortex στον Atlas", title_redacted: false, status: "active", operational_bucket: "actionable_scheduled", trigger_kind: "scheduled_recheck", delivery_channel: "telegram", next_eval_at: "2026-12-18T21:00:00+02:00", deadline: "2026-12-20T20:00:00+02:00", is_due: false, sends_count: 1, max_sends: 2, latest_delivery_state: "confirmed", source_authorized: true },
+          { followup_id: "demo-fu-5", title: null, title_redacted: true, status: "active", operational_bucket: "actionable_scheduled", trigger_kind: "scheduled_recheck", delivery_channel: "telegram", next_eval_at: "2026-12-19T14:00:00+02:00", deadline: null, is_due: false, sends_count: 0, max_sends: 2, latest_delivery_state: "scheduled", source_authorized: false },
         ],
         attempts: [
           { attempt_id: "att-demo-2", followup_id: "demo-fu-2", bound_fact_id: "demo-f2", bound_revision: 1, target_channel: "telegram", status: "uncertain", delivery_state: "uncertain_unconfirmed", message_id: null, error_code: "timeout", created_at: "2026-12-18T18:00:30+02:00", finished_at: "2026-12-18T18:01:05+02:00", lease_generation: 3 },
@@ -1506,15 +1552,21 @@
     }
     note.textContent = `Ανεξάρτητο snapshot (${formatDateSec(br.as_of)}) · Schema v${br.schema}`;
     const st = br.statuses || {};
+    const ob = br.operational_buckets || {};
     const dc = br.delivery_counters || {};
-    const heldCount = (st.blocked || 0) + (st.needs_recheck || 0) + (st.needs_rebind_review || 0) + (st.uncertain_sent || 0);
+    const actionableCount = ob.actionable_scheduled ?? (br.followups || []).filter((f) => operationalBucketOf(f) === "actionable_scheduled").length;
+    const awaitingCount = ob.awaiting_outcome_exhausted ?? (br.followups || []).filter((f) => operationalBucketOf(f) === "awaiting_outcome_exhausted").length;
+    const uncertainCount = ob.uncertain_review ?? (st.uncertain_sent || 0);
+    const expiredCount = ob.expired_or_archived ?? (st.expired || 0);
+    const closedCount = (ob.completed ?? (st.completed || 0)) + (ob.cancelled ?? (st.cancelled || 0));
+    const heldCount = ob.held_or_blocked ?? ((st.blocked || 0) + (st.needs_recheck || 0) + (st.needs_rebind_review || 0));
     const items = [
       ["Λειτουργία", modeDisplayLabel(br), "kpi-accent"],
-      ["Ενεργά (active)", String(st.active || 0), "kpi-active"],
-      ["Σε αναμονή / Αβέβαια", String(heldCount), heldCount > 0 ? "kpi-expired" : "kpi-archived"],
-      ["Ολοκληρωμένα", String(st.completed || 0), "kpi-active"],
-      ["Επιβεβαιωμένες αποστολές", String(dc.confirmed ?? 0), "kpi-active"],
-      ["Αβέβαιες / Αποτυχημένες", String((dc.uncertain_unconfirmed ?? 0) + (dc.failed ?? 0) + (dc.refused ?? 0)), ((dc.uncertain_unconfirmed || 0) + (dc.failed || 0) + (dc.refused || 0)) > 0 ? "kpi-forgotten" : "kpi-archived"],
+      ["Ενεργά προγρ.", String(actionableCount), "kpi-active"],
+      ["Αναμονή έκβασης", String(awaitingCount), awaitingCount > 0 ? "kpi-expired" : "kpi-archived"],
+      ["Αβέβαια / Hold", String(uncertainCount + heldCount), (uncertainCount + heldCount) > 0 ? "kpi-expired" : "kpi-archived"],
+      ["Ληγμένα", String(expiredCount), "kpi-archived"],
+      ["Ολοκλ. / Ακυρ.", String(closedCount), "kpi-active"],
     ];
     const grid = el("div", "bridge-overview-grid");
     for (const [label, val, cls] of items) {
@@ -2769,17 +2821,29 @@
   function filteredBridgeFollowups(br) {
     const f = state.bridgeFilters;
     const q = foldGreek(f.search).trim();
+    const bucketFilters = new Set([
+      "actionable_scheduled", "awaiting_outcome_exhausted", "uncertain_review",
+      "held_or_blocked", "expired_or_archived",
+    ]);
     const list = (br.followups || []).filter((fu) => {
-      if (f.status === "open" && !fu.is_open) {
-        return false;
-      }
-      if (f.status === "held" && !["blocked", "needs_recheck", "needs_rebind_review", "uncertain_sent"].includes(fu.status) && !fu.has_restore_hold) {
-        return false;
-      }
-      if (f.status === "terminal" && fu.is_open) {
-        return false;
-      }
-      if (!["all", "open", "held", "terminal"].includes(f.status) && fu.status !== f.status) {
+      const bucket = operationalBucketOf(fu);
+      if (bucketFilters.has(f.status)) {
+        if (bucket !== f.status) {
+          return false;
+        }
+      } else if (f.status === "completed_or_cancelled") {
+        if (bucket !== "completed" && bucket !== "cancelled") {
+          return false;
+        }
+      } else if (f.status === "open") {
+        if (!fu.is_open) return false;
+      } else if (f.status === "held") {
+        if (!["blocked", "needs_recheck", "needs_rebind_review", "uncertain_sent"].includes(fu.status) && !fu.has_restore_hold) {
+          return false;
+        }
+      } else if (f.status === "terminal") {
+        if (fu.is_open) return false;
+      } else if (f.status !== "all" && fu.status !== f.status) {
         return false;
       }
       if (f.trigger !== "all" && fu.trigger_kind !== f.trigger) {
@@ -2826,10 +2890,17 @@
 
     // Header badges
     const titleRow = el("div", "detail-title-row");
+    titleRow.appendChild(operationalBucketBadge(fu));
     titleRow.appendChild(el("span", bridgeStatusBadgeClass(fu.status), fu.status));
     titleRow.appendChild(deliveryBadge(fu.latest_delivery_state));
     titleRow.appendChild(sourceBadge(fu.source_state));
     titleRow.appendChild(el("span", "pill", fu.trigger_kind));
+    if (fu.budget_exhausted && fu.is_open) {
+      titleRow.appendChild(el("span", "badge badge-warn", "budget 100%"));
+    }
+    if (fu.policy_expired && fu.is_open) {
+      titleRow.appendChild(el("span", "badge badge-warn", "event_policy_expired"));
+    }
     if (fu.has_restore_hold) {
       titleRow.appendChild(el("span", "badge badge-warn", "restore_divergence"));
     }
@@ -2889,7 +2960,8 @@
       ["Visibility", fu.visibility, false],
       ["Επόμενη αξιολόγηση", formatDate(fu.next_eval_at) + (fu.is_due ? " (due)" : ""), false],
       ["Deadline", fu.deadline ? formatDate(fu.deadline) : "Χωρίς deadline", false],
-      ["Send Budget", `${fu.sends_count} / ${fu.max_sends}`, false],
+      ["Event Policy Expiry", (fu.condition && fu.condition.event_policy_expiry) ? formatDateSec(fu.condition.event_policy_expiry) + (fu.policy_expired ? " (παρήλθε)" : "") : "—", false],
+      ["Send Budget", `${fu.sends_count} / ${fu.max_sends}` + (fu.budget_exhausted ? " (εξαντλήθηκε)" : ""), false],
       ["Backoff Step", String(fu.backoff_step), false],
       ["Τελευταία επιβεβ. αποστολή", formatDateSec(fu.last_sent_at), false],
       ["Τελευταίο message_id", fu.last_sent_msg_id || "—", true],
@@ -3102,17 +3174,25 @@
     const kpiHost = dom["bridge-kpis"];
     clearNode(kpiHost);
     const st = br.statuses || {};
+    const ob = br.operational_buckets || {};
     const dc = br.delivery_counters || {};
     const cand = br.candidate_diagnostics || {};
-    const heldCount = (st.blocked || 0) + (st.needs_recheck || 0) + (st.needs_rebind_review || 0);
+    const allFus = br.followups || [];
+    const actionableCount = ob.actionable_scheduled ?? allFus.filter((f) => operationalBucketOf(f) === "actionable_scheduled").length;
+    const awaitingCount = ob.awaiting_outcome_exhausted ?? allFus.filter((f) => operationalBucketOf(f) === "awaiting_outcome_exhausted").length;
+    const uncertainCount = ob.uncertain_review ?? (st.uncertain_sent || 0);
+    const expiredCount = ob.expired_or_archived ?? (st.expired || 0);
+    const completedCount = ob.completed ?? (st.completed || 0);
+    const cancelledCount = ob.cancelled ?? (st.cancelled || 0);
+    const heldCount = ob.held_or_blocked ?? ((st.blocked || 0) + (st.needs_recheck || 0) + (st.needs_rebind_review || 0));
     const kpis = [
-      ["Ενεργά (active)", st.active || 0, "Ανοιχτές παρακολουθήσεις", "kpi-active"],
-      ["Σε αναμονή / Rebind", heldCount, "blocked / recheck / rebind", heldCount > 0 ? "kpi-expired" : "kpi-archived"],
-      ["Αβέβαιη αποστολή", st.uncertain_sent || 0, "Απαιτεί έλεγχο (uncertain_sent)", (st.uncertain_sent || 0) > 0 ? "kpi-expired" : "kpi-archived"],
-      ["Ολοκληρωμένα", st.completed || 0, "completed", "kpi-active"],
-      ["Ακυρωμένα / Ληγμένα", (st.cancelled || 0) + (st.expired || 0), "cancelled + expired", "kpi-archived"],
+      ["Ενεργά προγρ.", actionableCount, "Διαθέσιμο budget & εντός ορίου", "kpi-active"],
+      ["Αναμονή έκβασης", awaitingCount, "sends_count = max_sends (active)", awaitingCount > 0 ? "kpi-expired" : "kpi-archived"],
+      ["Σε αναμονή / Hold", heldCount, "blocked / recheck / rebind / policy", heldCount > 0 ? "kpi-expired" : "kpi-archived"],
+      ["Αβέβαιη αποστολή", uncertainCount, "Απαιτεί έλεγχο (uncertain_sent)", uncertainCount > 0 ? "kpi-expired" : "kpi-archived"],
+      ["Ληγμένα / Αρχειοθ.", expiredCount, "expired (policy / αδράνεια / valid_until)", "kpi-archived"],
+      ["Ολοκλ. / Ακυρωμένα", `${completedCount} / ${cancelledCount}`, "completed / cancelled", "kpi-active"],
       ["Επιβεβ. Αποστολές", dc.confirmed ?? 0, "sent με έγκυρο message_id", "kpi-active"],
-      ["Απόπειρες / Αποτυχίες", (dc.attempted_unconfirmed ?? 0) + (dc.failed ?? 0) + (dc.refused ?? 0), "μη επιβεβ. + failed + refused", ((dc.failed || 0) + (dc.refused || 0)) > 0 ? "kpi-forgotten" : "kpi-archived"],
       ["Υποψήφιοι (Detected)", cand.available ? cand.detected : "—", cand.available ? `Εγγεγραμμένοι: ${(cand.decisions && cand.decisions.enrolled) || 0}` : "Τηλεμετρία μη διαθέσιμη", "kpi-accent"],
     ];
     for (const [label, val, sub, cls] of kpis) {
@@ -3181,6 +3261,7 @@
       btn.setAttribute("aria-selected", fu.id === state.selectedBridgeId ? "true" : "false");
 
       const top = el("div", "fact-row-top");
+      top.appendChild(operationalBucketBadge(fu));
       top.appendChild(el("span", bridgeStatusBadgeClass(fu.status), fu.status));
       top.appendChild(deliveryBadge(fu.latest_delivery_state));
       if (fu.applicable_channel) {
