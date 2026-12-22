@@ -16,6 +16,8 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 BRIDGE_PLUGIN_ID = "astakos-followup-bridge"
 SUPPORTED_BRIDGE_SCHEMA = 6
 LIFETIME_MAX_SENDS = 10
+LIFETIME_MAX_LINEAGE_NODES = 64
+LIFETIME_MAX_LINEAGE_STEPS = 256
 FOLLOWUP_LIMIT = 1000
 EVENT_LIMIT = 500
 ATTEMPT_LIMIT = 1000
@@ -751,66 +753,153 @@ OPERATIONAL_BUCKETS = (
 )
 
 
-def _cumulative_lifetime_sends_ro(
-    all_fus: list[dict[str, Any]],
-    attempts_by_fu: dict[str, list[dict[str, Any]]],
+def _lifetime_delivery_account_ro(
+    conn: sqlite3.Connection,
     fu: dict[str, Any],
-) -> int:
-    """Read-only cumulative committed + in-flight/uncertain sends across an episode's generations."""
+) -> dict[str, Any]:
+    """Read-only unified lifetime delivery account matching BridgeStore._lifetime_delivery_account_tx."""
     prof = str(fu.get("profile_id") or "")
     owner = str(fu.get("owner_user_id") or "")
     ch = str(fu.get("delivery_channel") or "")
-    dk = str(fu.get("dedup_key") or "")
-    by_id: dict[str, dict[str, Any]] = {}
-    by_dk: dict[str, list[dict[str, Any]]] = {}
-    by_pred: dict[str, list[dict[str, Any]]] = {}
-    for row in all_fus:
-        if (
-            str(row.get("profile_id") or "") != prof
-            or str(row.get("owner_user_id") or "") != owner
-            or str(row.get("delivery_channel") or "") != ch
-        ):
-            continue
-        rid = str(row.get("id") or "")
-        if not rid:
-            continue
-        by_id[rid] = row
-        rdk = str(row.get("dedup_key") or "")
-        if rdk:
-            by_dk.setdefault(rdk, []).append(row)
-        cond = _safe_json_obj(row.get("condition_json"))
-        pred = str(cond.get("predecessor_followup_id") or "").strip()
-        if pred:
-            by_pred.setdefault(pred, []).append(row)
-
     seen: dict[str, int] = {}
-    queue: list[dict[str, Any]] = []
-    if fu.get("id") and str(fu["id"]) in by_id:
-        queue.append(by_id[str(fu["id"])])
-    if dk:
-        queue.extend(by_dk.get(dk, ()))
+    seen_dks: set[str] = set()
+    seen_children_of: set[str] = set()
+    seen_preds: set[str] = set()
+    queue: list[tuple[str, str]] = []
+    lineage_complete = True
 
-    while queue and len(seen) < 64:
-        cur = queue.pop(0)
-        rid = str(cur.get("id") or "")
+    def _parse_cond(raw: Any) -> tuple[dict[str, Any] | None, bool]:
+        if raw is None or raw == "":
+            return {}, True
+        if isinstance(raw, dict):
+            return raw, True
+        if not isinstance(raw, str):
+            return None, False
+        try:
+            obj = json.loads(raw)
+        except (ValueError, TypeError):
+            return None, False
+        return (obj, True) if isinstance(obj, dict) else (None, False)
+
+    def _enqueue(row: sqlite3.Row) -> None:
+        nonlocal lineage_complete
+        rid = str(row["id"] or "")
         if not rid or rid in seen:
-            continue
-        seen[rid] = max(0, int(cur.get("sends_count") or 0))
-        cond = _safe_json_obj(cur.get("condition_json"))
-        pred = str(cond.get("predecessor_followup_id") or "").strip()
-        if pred and pred in by_id and pred not in seen:
-            queue.append(by_id[pred])
-        for child in by_pred.get(rid, ()):
-            cid = str(child.get("id") or "")
-            if cid and cid not in seen:
-                queue.append(child)
+            return
+        if len(seen) >= LIFETIME_MAX_LINEAGE_NODES:
+            lineage_complete = False
+            return
+        seen[rid] = max(0, int(row["sends_count"] or 0))
+        rdk = str(row["dedup_key"] or "").strip()
+        if rdk and rdk not in seen_dks:
+            seen_dks.add(rdk)
+            queue.append(("dk", rdk))
+        c_obj, ok_cond = _parse_cond(row["condition_json"])
+        if not ok_cond or c_obj is None:
+            lineage_complete = False
+        else:
+            raw_pred = c_obj.get("predecessor_followup_id")
+            if raw_pred is not None and not isinstance(raw_pred, str):
+                lineage_complete = False
+            else:
+                pred = str(raw_pred or "").strip()
+                if pred and pred not in seen and pred not in seen_preds:
+                    seen_preds.add(pred)
+                    queue.append(("pred", pred))
+        if rid not in seen_children_of:
+            seen_children_of.add(rid)
+            queue.append(("child", rid))
 
-    total = sum(seen.values())
-    for rid in seen:
-        for att in attempts_by_fu.get(rid, ()):
-            if str(att.get("status") or "") in {"claimed", "uncertain"}:
-                total += 1
-    return total
+    fid = str(fu.get("id") or "").strip()
+    if fid:
+        r0 = conn.execute(
+            "SELECT id, dedup_key, sends_count, condition_json FROM followups "
+            "WHERE id = ? AND profile_id = ? AND owner_user_id = ? AND delivery_channel = ?",
+            (fid, prof, owner, ch),
+        ).fetchone()
+        if r0 is not None:
+            _enqueue(r0)
+
+    dk = str(fu.get("dedup_key") or "").strip()
+    if dk and dk not in seen_dks:
+        seen_dks.add(dk)
+        queue.append(("dk", dk))
+
+    steps = 0
+    while queue and steps < LIFETIME_MAX_LINEAGE_STEPS:
+        kind, target = queue.pop(0)
+        steps += 1
+        if kind == "dk":
+            rows = conn.execute(
+                "SELECT id, dedup_key, sends_count, condition_json FROM followups "
+                "WHERE profile_id = ? AND owner_user_id = ? AND delivery_channel = ? AND dedup_key = ?",
+                (prof, owner, ch, target),
+            ).fetchall()
+            for row in rows:
+                _enqueue(row)
+                if not lineage_complete and len(seen) >= LIFETIME_MAX_LINEAGE_NODES:
+                    break
+        elif kind == "pred":
+            if target in seen:
+                continue
+            row = conn.execute(
+                "SELECT id, dedup_key, sends_count, condition_json FROM followups "
+                "WHERE id = ? AND profile_id = ? AND owner_user_id = ? AND delivery_channel = ?",
+                (target, prof, owner, ch),
+            ).fetchone()
+            if row is None:
+                lineage_complete = False
+            else:
+                _enqueue(row)
+        elif kind == "child":
+            try:
+                crows = conn.execute(
+                    "SELECT id, dedup_key, sends_count, condition_json FROM followups "
+                    "WHERE profile_id = ? AND owner_user_id = ? AND delivery_channel = ? "
+                    "AND json_extract(condition_json, '$.predecessor_followup_id') = ?",
+                    (prof, owner, ch, target),
+                ).fetchall()
+            except sqlite3.OperationalError:
+                crows = []
+                all_rows = conn.execute(
+                    "SELECT id, dedup_key, sends_count, condition_json FROM followups "
+                    "WHERE profile_id = ? AND owner_user_id = ? AND delivery_channel = ?",
+                    (prof, owner, ch),
+                ).fetchall()
+                for ar in all_rows:
+                    c_obj, ok_cond = _parse_cond(ar["condition_json"])
+                    if not ok_cond or c_obj is None:
+                        lineage_complete = False
+                        continue
+                    if str(c_obj.get("predecessor_followup_id") or "").strip() == target:
+                        crows.append(ar)
+            for crow in crows:
+                _enqueue(crow)
+                if not lineage_complete and len(seen) >= LIFETIME_MAX_LINEAGE_NODES:
+                    break
+
+    if queue:
+        lineage_complete = False
+
+    committed_sends = sum(seen.values())
+    reserved_attempts = 0
+    if seen:
+        ids = list(seen.keys())
+        ph = ",".join("?" for _ in ids)
+        arow = conn.execute(
+            f"SELECT COUNT(*) AS n FROM delivery_attempts WHERE followup_id IN ({ph}) AND status IN ('claimed', 'uncertain')",
+            ids,
+        ).fetchone()
+        reserved_attempts = int(arow["n"] or 0) if arow is not None else 0
+
+    total_used = committed_sends + reserved_attempts
+    return {
+        "committed_sends": committed_sends,
+        "reserved_attempts": reserved_attempts,
+        "total_used": total_used,
+        "lineage_complete": lineage_complete,
+        "exhausted": (not lineage_complete) or (total_used >= LIFETIME_MAX_SENDS),
+    }
 
 
 def _classify_operational_bucket(
@@ -1505,10 +1594,10 @@ def bridge_snapshot(
             raw_policy_exp = cond.get("event_policy_expiry")
             policy_expiry_dt = _parse_aware_utc_dt(raw_policy_exp) if raw_policy_exp is not None else None
             policy_expired = bool(raw_policy_exp is not None and (policy_expiry_dt is None or policy_expiry_dt <= now_dt))
-            # Match SendGate cumulative lifetime send ceiling (<= 10) across episode generations.
-            cum_sends = _cumulative_lifetime_sends_ro(raw_fus, attempts_by_fu, r)
+            # Match SendGate unified lifetime delivery accounting (fails closed on incomplete lineage).
+            lifetime_acct = _lifetime_delivery_account_ro(conn, r)
             budget_exhausted = bool(
-                cum_sends >= LIFETIME_MAX_SENDS
+                lifetime_acct["exhausted"]
                 or (max_sends_val > 0 and sends_count_val >= max_sends_val)
             )
             op_bucket = _classify_operational_bucket(
@@ -1537,6 +1626,10 @@ def bridge_snapshot(
                 "status": st,
                 "operational_bucket": op_bucket,
                 "budget_exhausted": budget_exhausted,
+                "lifetime_sends_used": lifetime_acct["total_used"],
+                "lifetime_committed_sends": lifetime_acct["committed_sends"],
+                "lifetime_reserved_attempts": lifetime_acct["reserved_attempts"],
+                "lifetime_lineage_complete": lifetime_acct["lineage_complete"],
                 "policy_expired": policy_expired,
                 "deadline_expired": deadline_expired,
                 "validity_expired": validity_expired,

@@ -275,6 +275,77 @@ class TestOperationalBuckets(unittest.TestCase):
         self.assertTrue(by_id["fu_gen2"]["budget_exhausted"])
         self.assertEqual(snap["upcoming_actions"], [])
 
+    def test_explorer_unified_accounting_matches_bridge_parity(self) -> None:
+        """Explorer matches Bridge: reserved uncertain counts, settled sent does not double-count, legacy same-key & incomplete lineage fail closed."""
+        for fid in ("u_unc", "u_sent", "u_leg1", "u_leg2", "u_leg3", "u_miss", "u_bad_c"):
+            self._seed_fact(fid)
+        # 9 committed + 1 uncertain -> 10 exhausted
+        self._seed_fu("fu_u_unc", "u_unc", status="active", sends_count=9, max_sends=10)
+        # 9 committed + 1 settled 'sent' -> 9 actionable (no double-count)
+        self._seed_fu("fu_u_sent", "u_sent", status="active", sends_count=9, max_sends=10)
+        # Legacy same-key ancestor history (dk-old: 6 + 4 -> dk-new: 0 = 10 exhausted)
+        self._seed_fu("fu_u_leg1", "u_leg1", status="expired", sends_count=6, max_sends=6)
+        self._seed_fu("fu_u_leg2", "u_leg2", status="expired", sends_count=4, max_sends=4)
+        self._seed_fu(
+            "fu_u_leg3", "u_leg3", status="active", sends_count=0, max_sends=1,
+            condition={"predecessor_followup_id": "fu_u_leg2"},
+        )
+        # Missing predecessor -> fails closed
+        self._seed_fu(
+            "fu_u_miss", "u_miss", status="active", sends_count=0, max_sends=1,
+            condition={"predecessor_followup_id": "does_not_exist"},
+        )
+        # Corrupt condition_json -> fails closed
+        self._seed_fu("fu_u_bad_c", "u_bad_c", status="active", sends_count=0, max_sends=1)
+
+        conn = sqlite3.connect(str(self.bridge_db))
+        try:
+            conn.execute(
+                """INSERT INTO delivery_attempts (
+                       attempt_id, followup_id, idempotency_key, bound_fact_id, bound_revision,
+                       target_channel, status, created_at_utc
+                   ) VALUES ('att-u-unc', 'fu_u_unc', 'idem-u-unc', 'u_unc', 1, 'telegram', 'uncertain', '2026-12-22T09:00:00+00:00')"""
+            )
+            conn.execute(
+                """INSERT INTO delivery_attempts (
+                       attempt_id, followup_id, idempotency_key, bound_fact_id, bound_revision,
+                       target_channel, status, message_id, created_at_utc, finished_at_utc
+                   ) VALUES ('att-u-sent', 'fu_u_sent', 'idem-u-sent', 'u_sent', 1, 'telegram', 'sent', 'msg-9', '2026-12-22T09:00:00+00:00', '2026-12-22T09:01:00+00:00')"""
+            )
+            conn.execute("UPDATE followups SET dedup_key = 'dk-legacy-exp' WHERE id IN ('fu_u_leg1', 'fu_u_leg2')")
+            conn.execute("UPDATE followups SET dedup_key = 'dk-new-exp' WHERE id = 'fu_u_leg3'")
+            # Isolate the corrupt condition_json row on a separate delivery channel so clean telegram rows prove exact lineage_complete=True
+            conn.execute("UPDATE followups SET delivery_channel = 'whatsapp', condition_json = '{corrupt' WHERE id = 'fu_u_bad_c'")
+            conn.commit()
+        finally:
+            conn.close()
+
+        snap = bridge_reader.bridge_snapshot(
+            self.home, {"status": "ok", "facts": []}, self.policy, self.ctx,
+            now="2026-12-22T10:00:00+00:00", verified_channels=("desktop", "telegram"),
+        )
+        by_id = {f["id"]: f for f in snap["followups"]}
+        self.assertEqual(by_id["fu_u_unc"]["lifetime_sends_used"], 10)
+        self.assertEqual(by_id["fu_u_unc"]["operational_bucket"], "uncertain_review")
+        self.assertTrue(by_id["fu_u_unc"]["budget_exhausted"])
+
+        self.assertEqual(by_id["fu_u_sent"]["lifetime_sends_used"], 9)
+        self.assertEqual(by_id["fu_u_sent"]["operational_bucket"], "actionable_scheduled")
+        self.assertFalse(by_id["fu_u_sent"]["budget_exhausted"])
+
+        self.assertEqual(by_id["fu_u_leg3"]["lifetime_sends_used"], 10)
+        self.assertTrue(by_id["fu_u_leg3"]["lifetime_lineage_complete"])
+        self.assertEqual(by_id["fu_u_leg3"]["operational_bucket"], "awaiting_outcome_exhausted")
+
+        self.assertFalse(by_id["fu_u_miss"]["lifetime_lineage_complete"])
+        self.assertTrue(by_id["fu_u_miss"]["budget_exhausted"])
+        self.assertEqual(by_id["fu_u_miss"]["operational_bucket"], "awaiting_outcome_exhausted")
+
+        self.assertFalse(by_id["fu_u_bad_c"]["lifetime_lineage_complete"])
+        self.assertTrue(by_id["fu_u_bad_c"]["budget_exhausted"])
+        self.assertEqual(by_id["fu_u_bad_c"]["operational_bucket"], "awaiting_outcome_exhausted")
+        self.assertEqual([u["followup_id"] for u in snap["upcoming_actions"]], ["fu_u_sent"])
+
 
 if __name__ == "__main__":
     unittest.main()
