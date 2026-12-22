@@ -277,15 +277,16 @@
       return fu.operational_bucket;
     }
     const st = (fu && fu.status) || "";
-    if (st === "uncertain_sent") return "uncertain_review";
+    if (st === "expired") return "expired_or_archived";
     if (st === "completed") return "completed";
     if (st === "cancelled") return "cancelled";
-    if (st === "expired") return "expired_or_archived";
-    if (["proposed", "blocked", "needs_recheck", "needs_rebind_review"].includes(st) || (fu && fu.has_restore_hold)) {
+    if (fu && fu.has_restore_hold) return "held_or_blocked";
+    if (st === "uncertain_sent" || (fu && fu.has_uncertain_attempt)) return "uncertain_review";
+    if (fu && (fu.validity_expired || fu.deadline_expired || fu.policy_expired)) return "expired_or_archived";
+    if (["proposed", "blocked", "needs_recheck", "needs_rebind_review"].includes(st) || (fu && fu.future_valid)) {
       return "held_or_blocked";
     }
     if (st === "active") {
-      if (fu && fu.policy_expired) return "held_or_blocked";
       if (fu && fu.max_sends > 0 && fu.sends_count >= fu.max_sends) return "awaiting_outcome_exhausted";
       return "actionable_scheduled";
     }
@@ -2900,6 +2901,18 @@
     }
     if (fu.policy_expired && fu.is_open) {
       titleRow.appendChild(el("span", "badge badge-warn", "event_policy_expired"));
+    }
+    if (fu.deadline_expired && fu.is_open) {
+      titleRow.appendChild(el("span", "badge badge-warn", "deadline_expired"));
+    }
+    if (fu.validity_expired && fu.is_open) {
+      titleRow.appendChild(el("span", "badge badge-warn", "validity_expired"));
+    }
+    if (fu.future_valid && fu.is_open) {
+      titleRow.appendChild(el("span", "badge badge-info", "future_valid"));
+    }
+    if (fu.pending_expiry_reconcile) {
+      titleRow.appendChild(el("span", "badge badge-warn", "pending_expiry"));
     }
     if (fu.has_restore_hold) {
       titleRow.appendChild(el("span", "badge badge-warn", "restore_divergence"));

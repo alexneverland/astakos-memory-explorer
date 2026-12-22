@@ -740,22 +740,28 @@ def _classify_operational_bucket(
     max_sends: int,
     *,
     has_restore_hold: bool,
-    policy_expired: bool,
+    has_uncertain_attempt: bool = False,
+    validity_expired: bool = False,
+    deadline_expired: bool = False,
+    policy_expired: bool = False,
+    future_valid: bool = False,
 ) -> str:
-    """Classify a follow-up into one mutually exclusive operational bucket (read-only)."""
-    if status == "uncertain_sent":
-        return "uncertain_review"
+    """Classify a follow-up into one mutually exclusive operational bucket aligned with SendGate."""
+    if status == "expired":
+        return "expired_or_archived"
     if status == "completed":
         return "completed"
     if status == "cancelled":
         return "cancelled"
-    if status == "expired":
+    if has_restore_hold:
+        return "held_or_blocked"
+    if status == "uncertain_sent" or has_uncertain_attempt:
+        return "uncertain_review"
+    if validity_expired or deadline_expired or policy_expired:
         return "expired_or_archived"
-    if status in {"proposed", "blocked", "needs_recheck", "needs_rebind_review"} or has_restore_hold:
+    if status in {"proposed", "blocked", "needs_recheck", "needs_rebind_review"} or future_valid:
         return "held_or_blocked"
     if status == "active":
-        if policy_expired:
-            return "held_or_blocked"
         if max_sends > 0 and sends_count >= max_sends:
             return "awaiting_outcome_exhausted"
         return "actionable_scheduled"
@@ -1400,16 +1406,33 @@ def bridge_snapshot(
             safe_last_msg_id = last_sent_msg_id if _is_valid_message_id(last_sent_msg_id, contains_secret_fn) else None
             sends_count_val = int(r.get("sends_count") or 0)
             max_sends_val = int(r.get("max_sends") or 0)
-            policy_expiry_dt = parse_instant(cond.get("event_policy_expiry"))
-            policy_expired = bool(policy_expiry_dt is not None and policy_expiry_dt <= now_dt)
+            has_uncertain_attempt = any(a.get("status") == "uncertain" for a in fu_attempts)
+            bound_vu_dt = parse_instant(r.get("bound_valid_until_utc"))
+            validity_expired = bool(bound_vu_dt is not None and bound_vu_dt <= now_dt)
+            bound_vf_dt = parse_instant(r.get("bound_valid_from_utc"))
+            future_valid = bool(bound_vf_dt is not None and bound_vf_dt > now_dt)
+            send_on_deadline = (
+                str(r.get("trigger_kind") or "") == "deadline_no_reply"
+                and bool(cond.get("send_on_deadline_passed"))
+            )
+            deadline_dt = parse_instant(r.get("deadline_utc"))
+            deadline_expired = bool(deadline_dt is not None and deadline_dt <= now_dt and not send_on_deadline)
+            raw_policy_exp = cond.get("event_policy_expiry")
+            policy_expiry_dt = parse_instant(raw_policy_exp) if raw_policy_exp is not None else None
+            policy_expired = bool(raw_policy_exp is not None and (policy_expiry_dt is None or policy_expiry_dt <= now_dt))
             budget_exhausted = bool(max_sends_val > 0 and sends_count_val >= max_sends_val)
             op_bucket = _classify_operational_bucket(
                 st,
                 sends_count_val,
                 max_sends_val,
                 has_restore_hold=has_restore_hold,
+                has_uncertain_attempt=has_uncertain_attempt,
+                validity_expired=validity_expired,
+                deadline_expired=deadline_expired,
                 policy_expired=policy_expired,
+                future_valid=future_valid,
             )
+            pending_expiry_reconcile = bool(st in OPEN_STATUSES and op_bucket == "expired_or_archived")
             operational_buckets[op_bucket] = operational_buckets.get(op_bucket, 0) + 1
             if op_bucket == "actionable_scheduled" and r.get("next_eval_at_utc"):
                 delivery_counters["actionable_scheduled"] += 1
@@ -1424,6 +1447,11 @@ def bridge_snapshot(
                 "operational_bucket": op_bucket,
                 "budget_exhausted": budget_exhausted,
                 "policy_expired": policy_expired,
+                "deadline_expired": deadline_expired,
+                "validity_expired": validity_expired,
+                "future_valid": future_valid,
+                "has_uncertain_attempt": has_uncertain_attempt,
+                "pending_expiry_reconcile": pending_expiry_reconcile,
                 "is_open": st in OPEN_STATUSES,
                 "close_reason": _clean_text(r.get("close_reason"), redact_fn, max_len=120),
                 "closed_from_channel": r.get("closed_from_channel") or "",

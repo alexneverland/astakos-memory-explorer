@@ -127,8 +127,8 @@ class TestOperationalBuckets(unittest.TestCase):
             "actionable_scheduled": 1,
             "awaiting_outcome_exhausted": 1,
             "uncertain_review": 1,
-            "held_or_blocked": 2,
-            "expired_or_archived": 1,
+            "held_or_blocked": 1,
+            "expired_or_archived": 2,
             "completed": 1,
             "cancelled": 1,
         })
@@ -163,6 +163,61 @@ class TestOperationalBuckets(unittest.TestCase):
         self.assertEqual(ev["category"], "reconciliation")
         self.assertEqual(ev["detail"]["cleanup_tier"], "temporary")
         self.assertEqual(ev["detail"]["inactivity_days"], 7)
+
+    def test_finding6_operational_buckets_match_send_gate_boundaries(self) -> None:
+        """Align Explorer buckets with SendGate: deadline, validity, future valid_from, malformed expiry, uncertain attempt."""
+        for fid in ("g_dl_past", "g_dl_send", "g_vu_past", "g_vf_fut", "g_pol_bad", "g_unc_att"):
+            self._seed_fact(fid)
+
+        conn = sqlite3.connect(str(self.bridge_db))
+        try:
+            def ins(fu_id, fid, *, trigger="scheduled_recheck", cond=None, deadline=None, vf=None, vu=None):
+                conn.execute(
+                    """INSERT INTO followups (
+                           id, dedup_key, profile_id, owner_user_id, visibility, origin_channel,
+                           applicable_channel, delivery_channel, root_fact_id, bound_fact_id, bound_revision,
+                           bound_slot_key, bound_content_sha256, bound_valid_from_utc, bound_valid_until_utc,
+                           title, trigger_kind, condition_json, timezone, next_eval_at_utc, deadline_utc,
+                           status, close_reason, sends_count, max_sends, created_at_utc, updated_at_utc
+                       ) VALUES (?, ?, ?, 'owner-1', 'user_private', 'telegram', NULL, 'telegram', ?, ?, 1, ?, 'sha', ?, ?, ?, ?, ?, 'Europe/Athens', '2026-12-22T12:00:00+00:00', ?, 'active', '', 0, 1, '2026-12-15T10:00:00+00:00', '2026-12-18T10:00:00+00:00')""",
+                    (
+                        fu_id, f"dk-{fu_id}", self.profile_id, fid, fid, f"slot.{fid}",
+                        vf, vu, f"Title {fu_id}", trigger, json.dumps(cond or {}), deadline,
+                    ),
+                )
+
+            ins("fu_dl_past", "g_dl_past", deadline="2026-12-20T10:00:00+00:00")
+            ins(
+                "fu_dl_send", "g_dl_send", trigger="deadline_no_reply",
+                cond={"send_on_deadline_passed": True}, deadline="2026-12-20T10:00:00+00:00",
+            )
+            ins("fu_vu_past", "g_vu_past", vu="2026-12-21T10:00:00+00:00")
+            ins("fu_vf_fut", "g_vf_fut", vf="2026-12-30T10:00:00+00:00")
+            ins("fu_pol_bad", "g_pol_bad", cond={"event_policy_expiry": "not-a-timestamp"})
+            ins("fu_unc_att", "g_unc_att")
+            conn.execute(
+                """INSERT INTO delivery_attempts (
+                       attempt_id, followup_id, idempotency_key, bound_fact_id, bound_revision,
+                       target_channel, status, created_at_utc, finished_at_utc
+                   ) VALUES ('att-unc-1', 'fu_unc_att', 'idem-unc-1', 'g_unc_att', 1, 'telegram', 'uncertain', '2026-12-22T09:00:00+00:00', '2026-12-22T09:01:00+00:00')"""
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+        snap = bridge_reader.bridge_snapshot(
+            self.home, {"status": "ok", "facts": []}, self.policy, self.ctx,
+            now="2026-12-22T10:00:00+00:00", verified_channels=("desktop", "telegram"),
+        )
+        by_id = {f["id"]: f for f in snap["followups"]}
+        self.assertEqual(by_id["fu_dl_past"]["operational_bucket"], "expired_or_archived")
+        self.assertEqual(by_id["fu_vu_past"]["operational_bucket"], "expired_or_archived")
+        self.assertEqual(by_id["fu_pol_bad"]["operational_bucket"], "expired_or_archived")
+        self.assertEqual(by_id["fu_vf_fut"]["operational_bucket"], "held_or_blocked")
+        self.assertEqual(by_id["fu_unc_att"]["operational_bucket"], "uncertain_review")
+        # Positive control: deadline_no_reply with send_on_deadline_passed stays actionable
+        self.assertEqual(by_id["fu_dl_send"]["operational_bucket"], "actionable_scheduled")
+        self.assertEqual([u["followup_id"] for u in snap["upcoming_actions"]], ["fu_dl_send"])
 
 
 if __name__ == "__main__":
