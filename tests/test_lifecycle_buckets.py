@@ -346,6 +346,147 @@ class TestOperationalBuckets(unittest.TestCase):
         self.assertEqual(by_id["fu_u_bad_c"]["operational_bucket"], "awaiting_outcome_exhausted")
         self.assertEqual([u["followup_id"] for u in snap["upcoming_actions"]], ["fu_u_sent"])
 
+    def test_legacy_origin_main_receipt_accounting_parity_readonly(self) -> None:
+        """Explorer matches Bridge accounting on raw origin/main DBs before Bridge startup, without writing."""
+        import hashlib
+        import os
+        import subprocess
+        import sys
+        import tarfile
+
+        bridge_repo = Path(os.environ.get("ASTAKOS_BRIDGE_REPO", r"C:\Users\PC\astakos-bridge-lifecycle"))
+        archive_dir = Path(self._tmp.name) / "origin_main_bridge"
+        archive_dir.mkdir(parents=True, exist_ok=True)
+        tar_path = Path(self._tmp.name) / "origin_main_bridge.tar"
+        subprocess.run(
+            ["git", "-C", str(bridge_repo), "archive", "--format=tar", "-o", str(tar_path), "origin/main", "astakos_followup_bridge"],
+            check=True,
+        )
+        with tarfile.open(tar_path, "r:") as tf:
+            tf.extractall(archive_dir)
+
+        # Seed real schema-v3 facts into self.mem_db so origin/main BridgeStore verifies them cleanly.
+        mconn = sqlite3.connect(str(self.mem_db))
+        try:
+            for tag in ("ev", "ev_s", "msg", "msg_s", "open", "multi", "multi_s"):
+                mconn.execute(
+                    """INSERT OR REPLACE INTO facts (
+                           id, profile_id, owner_user_id, visibility, scope, session_id,
+                           applicable_channel, origin_channel, memory_type, slot_key, entity, attribute,
+                           content, status, revision, observed_at, valid_from, created_at, updated_at
+                       ) VALUES (?, ?, 'owner-1', 'user_private', 'global', '', 'telegram', 'telegram', 'fact', ?, 'Ent', 'attr', ?, 'active', 1, '2026-12-10T09:00:00+00:00', '2026-12-10T09:00:00+00:00', '2026-12-10T09:00:00+00:00', '2026-12-10T09:00:00+00:00')""",
+                    (f"f_{tag}", self.profile_id, f"ep.{tag}", f"Legacy {tag}"),
+                )
+            mconn.commit()
+        finally:
+            mconn.close()
+
+        # Build the exact origin/main Bridge DB inside the Explorer home bridge path.
+        legacy_db = self.home / "plugin-data" / "astakos-followup-bridge" / "bridge.db"
+        meta_path = Path(self._tmp.name) / "origin_main_meta.json"
+        script = r"""
+import json, sys
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from astakos_followup_bridge.authz_bridge import AstakosReadOnlyClient, BridgeAccessContext
+from astakos_followup_bridge.bridge_store import BridgeStore, utc_now
+
+db_path = Path(sys.argv[2])
+meta_path = Path(sys.argv[3])
+prof_id = sys.argv[4]
+mem_db_path = Path(sys.argv[5])
+if db_path.exists():
+    db_path.unlink()
+astakos = AstakosReadOnlyClient(mem_db_path)
+store = BridgeStore(db_path, astakos_client=astakos)
+ctx = BridgeAccessContext(profile_id=prof_id, owner_user_id="owner-1", verified_channel="telegram", origin_channel="telegram")
+t0 = datetime(2026, 12, 10, 9, 0, tzinfo=timezone.utc)
+
+def _seed(tag, dk, sends_before, extra_unc=False, status="uncertain_sent"):
+    fu = store.create_followup(
+        ctx=ctx, fact_id=f"f_{tag}", title=f"Legacy {tag}",
+        trigger_kind="scheduled_recheck", delivery_channel="telegram",
+        timezone_name="Europe/Athens",
+        next_eval_at=utc_now(t0 + timedelta(days=15)), max_sends=1,
+        dedup_key=dk, initial_status="active", astakos_client=astakos, now=t0,
+        condition={"recipient": "telegram:555000111"},
+    )
+    assert fu["status"] == "created", fu
+    fid = fu["id"]
+    if status == "uncertain_sent":
+        with store._lock:
+            store._conn.execute("UPDATE followups SET status='uncertain_sent', sends_count=? WHERE id=?", (sends_before, fid))
+            store._conn.execute(
+                "INSERT INTO delivery_attempts (attempt_id, followup_id, idempotency_key, bound_fact_id, bound_revision, target_channel, target_recipient, status, created_at_utc, worker_id, lease_generation) "
+                "VALUES (?, ?, ?, ?, 1, 'telegram', 'telegram:555000111', 'uncertain', ?, 'w1', 1)",
+                (f"att_{tag}_1", fid, f"idem_{tag}_1", f"f_{tag}", utc_now(t0 + timedelta(minutes=1))),
+            )
+            if extra_unc:
+                store._conn.execute(
+                    "INSERT INTO delivery_attempts (attempt_id, followup_id, idempotency_key, bound_fact_id, bound_revision, target_channel, target_recipient, status, created_at_utc, worker_id, lease_generation) "
+                    "VALUES (?, ?, ?, ?, 1, 'telegram', 'telegram:555000111', 'uncertain', ?, 'w1', 2)",
+                    (f"att_{tag}_2", fid, f"idem_{tag}_2", f"f_{tag}", utc_now(t0 + timedelta(minutes=2))),
+                )
+            store._conn.commit()
+    return fid
+
+fid_ev = _seed("ev", "dk-exp-ev", 8)
+ev = store.record_late_delivery_evidence(
+    attempt_id="att_ev_1", ctx=ctx, worker_id="w1", lease_generation=1,
+    evidence_kind="late_confirmed_receipt",
+    message_id="msg-exp-ev-9", target_recipient="telegram:555000111", observed_at=t0 + timedelta(minutes=5), now=t0 + timedelta(minutes=5),
+)
+assert ev["status"] == "recorded", ev
+store.resolve_uncertain_delivery(fid_ev, ctx=ctx, resolution="confirm_sent", evidence_id=ev["evidence_id"], now=t0 + timedelta(minutes=6))
+succ_ev = _seed("ev_s", "dk-exp-ev", 0, status="active")
+
+fid_msg = _seed("msg", "dk-exp-msg", 8)
+store.resolve_uncertain_delivery(fid_msg, ctx=ctx, resolution="confirm_sent", message_id="msg-exp-msg-9", now=t0 + timedelta(minutes=6))
+succ_msg = _seed("msg_s", "dk-exp-msg", 0, status="active")
+
+fid_open = _seed("open", "dk-exp-open", 8)
+fid_multi = _seed("multi", "dk-exp-multi", 8, extra_unc=True)
+store.resolve_uncertain_delivery(fid_multi, ctx=ctx, resolution="confirm_sent", message_id="msg-exp-multi-9", now=t0 + timedelta(minutes=6))
+succ_multi = _seed("multi_s", "dk-exp-multi", 0, status="active")
+
+store.close()
+astakos.close()
+meta_path.write_text(json.dumps({
+    "fid_ev": fid_ev, "succ_ev": succ_ev,
+    "fid_msg": fid_msg, "succ_msg": succ_msg,
+    "fid_open": fid_open, "fid_multi": fid_multi, "succ_multi": succ_multi,
+}), encoding="utf-8")
+"""
+        subprocess.run([sys.executable, "-c", script, str(archive_dir), str(legacy_db), str(meta_path), self.profile_id, str(self.mem_db)], check=True)
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        sha_before = hashlib.sha256(legacy_db.read_bytes()).hexdigest()
+
+        snap = bridge_reader.bridge_snapshot(
+            self.home, {"status": "ok", "facts": []}, self.policy, self.ctx,
+            now="2026-12-22T10:00:00+00:00", verified_channels=("desktop", "telegram"),
+        )
+        sha_after = hashlib.sha256(legacy_db.read_bytes()).hexdigest()
+        self.assertEqual(sha_before, sha_after, "Explorer must remain strictly read-only on raw origin/main DB")
+
+        by_id = {f["id"]: f for f in snap["followups"]}
+        # (a) evidence_id settled legacy row -> committed=9, reserved=0, total=9, successor actionable!
+        self.assertEqual((by_id[meta["succ_ev"]]["lifetime_committed_sends"], by_id[meta["succ_ev"]]["lifetime_reserved_attempts"], by_id[meta["succ_ev"]]["lifetime_sends_used"]), (9, 0, 9))
+        self.assertFalse(by_id[meta["succ_ev"]]["budget_exhausted"])
+        self.assertEqual(by_id[meta["succ_ev"]]["operational_bucket"], "actionable_scheduled")
+        # (b) direct message_id settled legacy row -> committed=9, reserved=0, total=9, successor actionable!
+        self.assertEqual((by_id[meta["succ_msg"]]["lifetime_committed_sends"], by_id[meta["succ_msg"]]["lifetime_reserved_attempts"], by_id[meta["succ_msg"]]["lifetime_sends_used"]), (9, 0, 9))
+        self.assertFalse(by_id[meta["succ_msg"]]["budget_exhausted"])
+        self.assertEqual(by_id[meta["succ_msg"]]["operational_bucket"], "actionable_scheduled")
+        # (c) unresolved uncertain_sent remains reserved & in uncertain_review!
+        self.assertEqual(by_id[meta["fid_open"]]["lifetime_reserved_attempts"], 1)
+        self.assertEqual(by_id[meta["fid_open"]]["operational_bucket"], "uncertain_review")
+        self.assertTrue(by_id[meta["fid_open"]]["has_uncertain_attempt"])
+        # (d) ambiguous multi-uncertain without evidence_id stays reserved & exhausted!
+        self.assertEqual(by_id[meta["succ_multi"]]["lifetime_reserved_attempts"], 2)
+        self.assertTrue(by_id[meta["succ_multi"]]["budget_exhausted"])
+        self.assertEqual(by_id[meta["succ_multi"]]["operational_bucket"], "awaiting_outcome_exhausted")
+
 
 if __name__ == "__main__":
     unittest.main()

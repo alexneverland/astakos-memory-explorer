@@ -886,11 +886,16 @@ def _lifetime_delivery_account_ro(
     if seen:
         ids = list(seen.keys())
         ph = ",".join("?" for _ in ids)
-        arow = conn.execute(
-            f"SELECT COUNT(*) AS n FROM delivery_attempts WHERE followup_id IN ({ph}) AND status IN ('claimed', 'uncertain')",
+        legacy_settled = _verified_legacy_settled_uncertain_attempts_ro(conn, ids)
+        att_rows = conn.execute(
+            f"SELECT attempt_id, status FROM delivery_attempts "
+            f"WHERE followup_id IN ({ph}) AND status IN ('claimed', 'uncertain')",
             ids,
-        ).fetchone()
-        reserved_attempts = int(arow["n"] or 0) if arow is not None else 0
+        ).fetchall()
+        for ar in att_rows:
+            if str(ar["status"] or "") == "uncertain" and str(ar["attempt_id"] or "") in legacy_settled:
+                continue
+            reserved_attempts += 1
 
     total_used = committed_sends + reserved_attempts
     return {
@@ -900,6 +905,147 @@ def _lifetime_delivery_account_ro(
         "lineage_complete": lineage_complete,
         "exhausted": (not lineage_complete) or (total_used >= LIFETIME_MAX_SENDS),
     }
+
+
+def _verified_legacy_settled_uncertain_attempts_ro(
+    conn: sqlite3.Connection,
+    followup_ids: list[str] | tuple[str, ...],
+) -> dict[str, tuple[str, str, str]]:
+    """Read-only parity check matching BridgeStore._verified_legacy_settled_uncertain_attempts_tx.
+
+    Returns {attempt_id: (followup_id, message_id, finished_at_iso)} ONLY when exact persisted
+    receipt evidence proves an origin/main 'uncertain' attempt row was already committed to
+    followups.sends_count by UNCERTAIN_RESOLVED_SENT. Fails closed on any ambiguity or conflict.
+    """
+    clean_ids = [str(fid).strip() for fid in followup_ids if str(fid or "").strip()]
+    if not clean_ids:
+        return {}
+    ph = ",".join("?" for _ in clean_ids)
+    cand_rows = conn.execute(
+        f"SELECT attempt_id, followup_id, bound_fact_id, bound_revision, "
+        f"target_channel, created_at_utc, finished_at_utc "
+        f"FROM delivery_attempts "
+        f"WHERE followup_id IN ({ph}) AND status = 'uncertain' "
+        f"ORDER BY created_at_utc ASC, attempt_id ASC",
+        clean_ids,
+    ).fetchall()
+    if not cand_rows:
+        return {}
+
+    unc_by_fu: dict[str, list[sqlite3.Row]] = {}
+    for ar in cand_rows:
+        unc_by_fu.setdefault(str(ar["followup_id"]), []).append(ar)
+
+    verified: dict[str, tuple[str, str, str]] = {}
+    for fid, unc_rows in unc_by_fu.items():
+        fu = conn.execute(
+            "SELECT status, sends_count, last_sent_msg_id, last_sent_at_utc, "
+            "last_sent_fact_id, last_sent_revision, bound_fact_id, "
+            "bound_revision, delivery_channel "
+            "FROM followups WHERE id = ?",
+            (fid,),
+        ).fetchone()
+        if fu is None or str(fu["status"] or "") != "completed":
+            continue
+        if int(fu["sends_count"] or 0) < 1:
+            continue
+        rec_msg = str(fu["last_sent_msg_id"] or "").strip()
+        if not rec_msg:
+            continue
+
+        ev_row = conn.execute(
+            "SELECT ts_utc, detail_json FROM followup_events "
+            "WHERE followup_id = ? "
+            "  AND event_type = 'UNCERTAIN_RESOLVED_SENT' "
+            "  AND old_status = 'uncertain_sent' "
+            "  AND new_status = 'completed' "
+            "ORDER BY id DESC LIMIT 1",
+            (fid,),
+        ).fetchone()
+        if ev_row is None:
+            continue
+        try:
+            detail = json.loads(ev_row["detail_json"] or "{}")
+        except (ValueError, TypeError):
+            continue
+        if not isinstance(detail, dict):
+            continue
+        if str(detail.get("message_id") or "").strip() != rec_msg:
+            continue
+        if str(detail.get("settled_attempt_id") or "").strip():
+            continue
+
+        already_sent = conn.execute(
+            "SELECT 1 FROM delivery_attempts "
+            "WHERE followup_id = ? AND status = 'sent' AND message_id = ? LIMIT 1",
+            (fid, rec_msg),
+        ).fetchone()
+        if already_sent is not None:
+            continue
+
+        unc_by_id = {str(ar["attempt_id"]): ar for ar in unc_rows}
+        eff_finished = str(fu["last_sent_at_utc"] or ev_row["ts_utc"] or "").strip()
+        ev_id_raw = detail.get("evidence_id")
+
+        if ev_id_raw is not None:
+            if not (isinstance(ev_id_raw, int) and not isinstance(ev_id_raw, bool) and ev_id_raw > 0):
+                continue
+            dre = conn.execute(
+                "SELECT attempt_id, target_channel, message_id "
+                "FROM delivery_receipt_evidence "
+                "WHERE id = ? AND followup_id = ? AND evidence_kind = 'late_confirmed_receipt'",
+                (ev_id_raw, fid),
+            ).fetchone()
+            if dre is None or str(dre["message_id"] or "").strip() != rec_msg:
+                continue
+            att_id = str(dre["attempt_id"] or "").strip()
+            ar = unc_by_id.get(att_id)
+            if ar is None:
+                continue
+            if str(dre["target_channel"] or "").strip().lower() != str(ar["target_channel"] or "").strip().lower():
+                continue
+            verified[att_id] = (fid, rec_msg, eff_finished)
+            continue
+
+        dre_matches = conn.execute(
+            "SELECT DISTINCT attempt_id, target_channel "
+            "FROM delivery_receipt_evidence "
+            "WHERE followup_id = ? AND evidence_kind = 'late_confirmed_receipt' AND message_id = ?",
+            (fid, rec_msg),
+        ).fetchall()
+        matched_ids = [
+            str(r["attempt_id"] or "").strip()
+            for r in dre_matches
+            if str(r["attempt_id"] or "").strip() in unc_by_id
+            and str(r["target_channel"] or "").strip().lower()
+            == str(unc_by_id[str(r["attempt_id"] or "").strip()]["target_channel"] or "").strip().lower()
+        ]
+        if dre_matches:
+            unique_ids = sorted(set(matched_ids))
+            if len(unique_ids) == 1:
+                verified[unique_ids[0]] = (fid, rec_msg, eff_finished)
+            continue
+
+        if len(unc_rows) != 1:
+            continue
+        ar = unc_rows[0]
+        exp_fact_id = str(fu["last_sent_fact_id"] or fu["bound_fact_id"] or "")
+        exp_rev = fu["last_sent_revision"] if fu["last_sent_revision"] is not None else fu["bound_revision"]
+        if exp_rev is None:
+            continue
+        if str(ar["bound_fact_id"] or "") != exp_fact_id:
+            continue
+        if int(ar["bound_revision"]) != int(exp_rev):
+            continue
+        if str(ar["target_channel"] or "").strip().lower() != str(fu["delivery_channel"] or "").strip().lower():
+            continue
+        ev_dt = _parse_aware_utc_dt(ev_row["ts_utc"])
+        att_dt = _parse_aware_utc_dt(ar["created_at_utc"])
+        if ev_dt is None or att_dt is None or ev_dt < att_dt:
+            continue
+        verified[str(ar["attempt_id"])] = (fid, rec_msg, eff_finished)
+
+    return verified
 
 
 def _classify_operational_bucket(
@@ -1183,8 +1329,16 @@ def bridge_snapshot(
             bf = r.get("bound_fact_id")
             fu_source_ok[r["id"]] = bool(bf and bf in auth_facts)
 
+        legacy_settled_map = _verified_legacy_settled_uncertain_attempts_ro(conn, fu_ids) if fu_ids else {}
         for a in raw_attempts:
-            d_state = _classify_attempt_delivery_state(a.get("status"), a.get("message_id"), contains_secret_fn)
+            legacy_entry = legacy_settled_map.get(str(a["attempt_id"]))
+            if legacy_entry is not None:
+                _leg_fid, leg_msg, _leg_ts = legacy_entry
+                d_state = _classify_attempt_delivery_state("sent", leg_msg, contains_secret_fn)
+                eff_msg_id = leg_msg if _is_valid_message_id(leg_msg, contains_secret_fn) else None
+            else:
+                d_state = _classify_attempt_delivery_state(a.get("status"), a.get("message_id"), contains_secret_fn)
+                eff_msg_id = a["message_id"] if _is_valid_message_id(a.get("message_id"), contains_secret_fn) else None
             delivery_counters[d_state] = delivery_counters.get(d_state, 0) + 1
             src_ok = fu_source_ok.get(a["followup_id"], False)
             bf = a.get("bound_fact_id")
@@ -1196,7 +1350,8 @@ def bridge_snapshot(
                 "target_channel": a.get("target_channel") or "",
                 "status": a.get("status") or "",
                 "delivery_state": d_state,
-                "message_id": a["message_id"] if _is_valid_message_id(a.get("message_id"), contains_secret_fn) else None,
+                "legacy_settled": legacy_entry is not None,
+                "message_id": eff_msg_id,
                 "error_code": _clean_text(a.get("error_code"), redact_fn, max_len=100) or None,
                 "created_at": to_athens_iso(a.get("created_at_utc")),
                 "finished_at": to_athens_iso(a.get("finished_at_utc")),
@@ -1580,7 +1735,10 @@ def bridge_snapshot(
             safe_last_msg_id = last_sent_msg_id if _is_valid_message_id(last_sent_msg_id, contains_secret_fn) else None
             sends_count_val = int(r.get("sends_count") or 0)
             max_sends_val = int(r.get("max_sends") or 0)
-            has_uncertain_attempt = any(a.get("status") == "uncertain" for a in fu_attempts)
+            has_uncertain_attempt = any(
+                a.get("status") == "uncertain" and not a.get("legacy_settled")
+                for a in fu_attempts
+            )
             bound_vu_dt = parse_instant(r.get("bound_valid_until_utc"))
             validity_expired = bool(bound_vu_dt is not None and bound_vu_dt <= now_dt)
             bound_vf_dt = parse_instant(r.get("bound_valid_from_utc"))
