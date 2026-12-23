@@ -347,23 +347,45 @@ class TestOperationalBuckets(unittest.TestCase):
         self.assertEqual([u["followup_id"] for u in snap["upcoming_actions"]], ["fu_u_sent"])
 
     def test_legacy_origin_main_receipt_accounting_parity_readonly(self) -> None:
-        """Explorer matches Bridge accounting on raw origin/main DBs before Bridge startup, without writing."""
+        """Explorer matches Bridge accounting on raw legacy v0.1.0-rc.1 DBs before Bridge startup, without writing."""
         import hashlib
         import os
         import subprocess
         import sys
         import tarfile
 
-        bridge_repo = Path(os.environ.get("ASTAKOS_BRIDGE_REPO", r"C:\Users\PC\astakos-bridge-lifecycle"))
-        archive_dir = Path(self._tmp.name) / "origin_main_bridge"
-        archive_dir.mkdir(parents=True, exist_ok=True)
-        tar_path = Path(self._tmp.name) / "origin_main_bridge.tar"
-        subprocess.run(
-            ["git", "-C", str(bridge_repo), "archive", "--format=tar", "-o", str(tar_path), "origin/main", "astakos_followup_bridge"],
-            check=True,
-        )
-        with tarfile.open(tar_path, "r:") as tf:
-            tf.extractall(archive_dir)
+        legacy_commit = "7874b5546acc9f2281f66cdd94f27c6ad4798eec"
+        legacy_src_env = os.environ.get("ASTAKOS_LEGACY_BRIDGE_SRC")
+        if legacy_src_env:
+            legacy_src = Path(legacy_src_env)
+            if not (legacy_src / "astakos_followup_bridge" / "bridge_store.py").is_file():
+                raise FileNotFoundError(
+                    f"ASTAKOS_LEGACY_BRIDGE_SRC missing astakos_followup_bridge/bridge_store.py: {legacy_src}"
+                )
+        else:
+            bridge_repo_env = os.environ.get("ASTAKOS_BRIDGE_REPO")
+            if bridge_repo_env:
+                bridge_repo = Path(bridge_repo_env)
+            else:
+                candidates = (
+                    ROOT.parent / "astakos-followup-bridge",
+                    ROOT.parent / "astakos-bridge-lifecycle",
+                )
+                bridge_repo = next((p for p in candidates if (p / ".git").exists()), None)
+                if bridge_repo is None:
+                    raise FileNotFoundError(
+                        "Set ASTAKOS_LEGACY_BRIDGE_SRC or ASTAKOS_BRIDGE_REPO to run legacy Bridge parity test"
+                    )
+            archive_dir = Path(self._tmp.name) / "origin_main_bridge"
+            archive_dir.mkdir(parents=True, exist_ok=True)
+            tar_path = Path(self._tmp.name) / "origin_main_bridge.tar"
+            subprocess.run(
+                ["git", "-C", str(bridge_repo), "archive", "--format=tar", "-o", str(tar_path), legacy_commit, "astakos_followup_bridge"],
+                check=True,
+            )
+            with tarfile.open(tar_path, "r:") as tf:
+                tf.extractall(archive_dir)
+            legacy_src = archive_dir
 
         # Seed real schema-v3 facts into self.mem_db so origin/main BridgeStore verifies them cleanly.
         mconn = sqlite3.connect(str(self.mem_db))
@@ -458,7 +480,7 @@ meta_path.write_text(json.dumps({
     "fid_open": fid_open, "fid_multi": fid_multi, "succ_multi": succ_multi,
 }), encoding="utf-8")
 """
-        subprocess.run([sys.executable, "-c", script, str(archive_dir), str(legacy_db), str(meta_path), self.profile_id, str(self.mem_db)], check=True)
+        subprocess.run([sys.executable, "-c", script, str(legacy_src), str(legacy_db), str(meta_path), self.profile_id, str(self.mem_db)], check=True)
         meta = json.loads(meta_path.read_text(encoding="utf-8"))
         sha_before = hashlib.sha256(legacy_db.read_bytes()).hexdigest()
 
