@@ -61,7 +61,8 @@ License: MIT.
 2. **Bridge Monitor**:
    - Προειδοποιήσεις συμβατότητας (π.χ. `shared_owner_channels` χωρίς `automatic_include_unscoped`) και καραντίνας κρατήσεων (`quarantined`).
    - Τρέχουσα λειτουργία, κατάσταση αυτόματης πολιτικής (`level/ceiling`), και μεταδεδομένα τελευταίου cron (`jobs.json` + `executions.db`).
-   - Επερχόμενες προγραμματισμένες ενέργειες (διακρίνοντας `DUE` vs `UPCOMING`).
+   - Επερχόμενες προγραμματισμένες ενέργειες (αποκλειστικά `actionable_scheduled`, διακρίνοντας `DUE` vs `UPCOMING`· εξαιρούνται `uncertain_sent`, εξαντλημένο budget, restore holds και ληγμένα `event_policy_expiry`).
+   - Λειτουργικές κατηγορίες follow-ups (`actionable_scheduled`, `awaiting_outcome_exhausted`, `uncertain_review`, `held_or_blocked`, `expired_or_archived`, `completed`, `cancelled`) με αντίστοιχα KPIs, φίλτρα και badges, καθώς και συμβάντα `EVENT_POLICY_EXPIRED` / `STALE_INACTIVITY_EXPIRED` σε ώρα `Europe/Athens`.
    - Διαδραστικός κύκλος ζωής **9 σταδίων** (`Πηγή Μνήμης → Ανίχνευση Υποψηφίου → Εγγραφή → Προγραμματισμένος Έλεγχος → Απόφαση Αποστολής → Απόπειρα Αποστολής → Απόδειξη (Receipt) → Συμφιλίωση → Ολοκλήρωση / Επαναπρογραμματισμός`) βασισμένος αποκλειστικά σε πραγματικά καταγεγραμμένα συμβάντα — με κλικ σε στάδιο για φιλτράρισμα ιστορικού.
    - Αυστηρή διάκριση `scheduled`, `attempted_unconfirmed`, `uncertain_unconfirmed`, `confirmed` (με έγκυρο `message_id`), `refused` και `failed` — ποτέ δεν παρουσιάζεται απόπειρα ή αβέβαιη αποστολή ως επιτυχής.
    - Γενεαλογία πηγής (`primary`, `previous_version`, `split_candidate`, `merged_source`, `dependency`, `revision_changed`, `superseded`) και αμφίδρομη πλοήγηση με τον Περιηγητή Μνημών.
