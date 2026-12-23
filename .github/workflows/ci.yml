@@ -22,7 +22,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: alexneverland/astakos-memory
-          ref: 8055b5d87fa2244cff217fb10716747418193057
+          ref: 9cdec5571318fb4c29b56128d414129d36699977
           path: paired-memory
           persist-credentials: false
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803

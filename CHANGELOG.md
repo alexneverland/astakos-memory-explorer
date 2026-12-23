@@ -2,14 +2,16 @@
 
 ## [Unreleased]
 
-- **Bridge operational state buckets (`bridge_reader.py`, `static/index.html`, `static/app.js`)**:
-  - Add mutually exclusive read-only `operational_buckets` (`actionable_scheduled`, `awaiting_outcome_exhausted`, `uncertain_review`, `held_or_blocked`, `expired_or_archived`, `completed`, `cancelled`) to snapshots, `safe_check_summary`, Overview Bridge summary, Bridge Monitor KPIs, filters, and item/detail badges.
-  - Restrict `upcoming_actions` strictly to `actionable_scheduled` items (excluding `uncertain_sent`, exhausted-budget `sends_count >= max_sends`, restore holds, and policy-expired rows).
-  - Categorize `EVENT_POLICY_EXPIRED` and `STALE_INACTIVITY_EXPIRED` under `reconciliation`, add safe detail scalars (`event_policy_expiry`, `inactivity_days`, `cleanup_tier`, `predecessor_followup_id`, `prior_lifetime_sends`), and format `event_policy_expiry` in `Europe/Athens`.
-  - **Codex review hardening**: Align `_classify_operational_bucket()` (and JS fallback/badges) with `SendGate.evaluate_followup()` boundaries — past `bound_valid_until_utc`, past `deadline_utc` (respecting `deadline_no_reply` + `send_on_deadline_passed`), malformed or past `event_policy_expiry`, future `bound_valid_from_utc`, `restore_divergence`, and `'uncertain'` delivery attempt rows. Expose `pending_expiry_reconcile` for open items awaiting reconciler expiry.
-  - **SendGate timestamp & lifetime-ceiling parity**: Add strict `_parse_aware_utc_dt()` matching `SendGate` verbatim so offsetless `event_policy_expiry` timestamps fail closed as `expired_or_archived` (never `actionable_scheduled` or `upcoming_actions`). Add read-only `_cumulative_lifetime_sends_ro()` (`LIFETIME_MAX_SENDS = 10`) counting committed sends plus `'claimed'`/`'uncertain'` attempts across generations so legacy rows over the ceiling classify as `awaiting_outcome_exhausted`.
-  - **Unified lifetime accounting parity**: Replace `_cumulative_lifetime_sends_ro()` with `_lifetime_delivery_account_ro(conn, fu)` matching `BridgeStore._lifetime_delivery_account_tx()` directly over read-only SQLite (including legacy ancestor `dedup_key` traversal, `'claimed'`/`'uncertain'` reservations, and fail-closed `lineage_complete=False` on missing predecessors, corrupt `condition_json`, or cap truncation). Expose `lifetime_sends_used`, `lifetime_committed_sends`, `lifetime_reserved_attempts`, and `lifetime_lineage_complete`.
-  - **Legacy `origin/main` receipt accounting parity**: Add read-only `_verified_legacy_settled_uncertain_attempts_ro()` matching `BridgeStore._verified_legacy_settled_uncertain_attempts_tx()` so raw `origin/main` Bridge databases opened before Bridge startup do not double-count verified settled legacy `'uncertain'` attempts or misclassify them as `uncertain_review`, while keeping unresolved and ambiguous multi-`'uncertain'` attempts reserved and failing closed.
+## 1.0.0-rc.2 - 2026-12-23
+
+Paired with Astakos Memory `v0.2.0-rc.4` (`9cdec5571318fb4c29b56128d414129d36699977`) and Astakos Follow-up Bridge `v0.1.0-rc.2`.
+
+- **Bridge operational state buckets & accounting parity (`bridge_reader.py`, `static/index.html`, `static/app.js`)**:
+  - Add mutually exclusive read-only `operational_buckets` (`actionable_scheduled`, `awaiting_outcome_exhausted`, `uncertain_review`, `held_or_blocked`, `expired_or_archived`, `completed`, `cancelled`), filtered `upcoming_actions`, and `EVENT_POLICY_EXPIRED` / `STALE_INACTIVITY_EXPIRED` telemetry.
+  - Match `SendGate` aware-timestamp validation (`_parse_aware_utc_dt()`), unified lifetime delivery accounting (`_lifetime_delivery_account_ro()`), and read-only legacy `origin/main` settled uncertain receipt accounting (`_verified_legacy_settled_uncertain_attempts_ro()`).
+  - Query unresolved non-legacy-settled `'uncertain'` attempts across all authorized `delivery_attempts` rows rather than the 1,000-row truncated display slice.
+  - Pin paired Memory CI to immutable `v0.2.0-rc.4` (`9cdec5571318fb4c29b56128d414129d36699977`) and legacy Bridge parity fixture to immutable `7874b5546acc9f2281f66cdd94f27c6ad4798eec`.
+- **Verification**: 35/35 Python + 1/1 Node JS + `node --check` + `server.py --check`, GitHub CI green, and Codex Review clean on PR #2 (`23661ff`).
 
 ## 1.0.0-rc.1 - 2026-12-19
 
