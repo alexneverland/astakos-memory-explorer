@@ -509,6 +509,78 @@ meta_path.write_text(json.dumps({
         self.assertTrue(by_id[meta["succ_multi"]]["budget_exhausted"])
         self.assertEqual(by_id[meta["succ_multi"]]["operational_bucket"], "awaiting_outcome_exhausted")
 
+    def test_unresolved_uncertain_attempt_beyond_display_limit_is_detected(self) -> None:
+        """Unresolved uncertain attempts older than ATTEMPT_LIMIT (1000) still classify as uncertain_review."""
+        self._seed_fact("f_unc_old", content="Active follow-up with old uncertain attempt")
+        self._seed_fact("f_unc_leg", content="Completed follow-up with old legacy settled attempt")
+        self._seed_fact("f_unc_foreign", owner="foreign-owner", content="Foreign uncertain follow-up")
+        conn = sqlite3.connect(str(self.bridge_db))
+        try:
+            def _ins_fu(fid: str, fact_id: str, owner: str, status: str, sends: int, msg_id: str | None) -> None:
+                conn.execute(
+                    """INSERT INTO followups (
+                           id, profile_id, owner_user_id, root_fact_id, bound_fact_id, bound_revision,
+                           visibility, applicable_channel, origin_channel, delivery_channel, trigger_kind,
+                           title, timezone, next_eval_at_utc, status, max_sends, sends_count,
+                           last_sent_msg_id, last_sent_at_utc, bound_content_sha256,
+                           condition_json, dedup_key, created_at_utc, updated_at_utc
+                       ) VALUES (?, ?, ?, ?, ?, 1, 'user_private', 'telegram', 'telegram', 'telegram', 'scheduled_recheck',
+                                 ?, 'Europe/Athens', '2026-12-25T10:00:00+00:00', ?, 1, ?, ?, ?, 'abc', '{}', ?,
+                                 '2026-12-01T09:00:00+00:00', '2026-12-01T09:00:00+00:00')""",
+                    (fid, self.profile_id, owner, fact_id, fact_id, fid, status, sends, msg_id,
+                     "2026-12-01T09:10:00+00:00" if msg_id else None, f"dk-{fid}"),
+                )
+
+            _ins_fu("fu_old_unc", "f_unc_old", "owner-1", "active", 0, None)
+            _ins_fu("fu_old_leg", "f_unc_leg", "owner-1", "completed", 1, "msg-old-leg-1")
+            _ins_fu("fu_foreign_unc", "f_unc_foreign", "foreign-owner", "active", 0, None)
+
+            # Old unresolved uncertain attempt for active owner follow-up.
+            conn.execute(
+                "INSERT INTO delivery_attempts (attempt_id, followup_id, idempotency_key, bound_fact_id, bound_revision, target_channel, target_recipient, status, created_at_utc, worker_id, lease_generation) "
+                "VALUES ('att_old_unc', 'fu_old_unc', 'idem_old_unc', 'f_unc_old', 1, 'telegram', 'telegram:1', 'uncertain', '2026-12-01T09:05:00+00:00', 'w1', 1)"
+            )
+            # Old legacy-settled uncertain attempt for completed owner follow-up.
+            conn.execute(
+                "INSERT INTO delivery_attempts (attempt_id, followup_id, idempotency_key, bound_fact_id, bound_revision, target_channel, target_recipient, status, created_at_utc, worker_id, lease_generation) "
+                "VALUES ('att_old_leg', 'fu_old_leg', 'idem_old_leg', 'f_unc_leg', 1, 'telegram', 'telegram:1', 'uncertain', '2026-12-01T09:05:00+00:00', 'w1', 1)"
+            )
+            conn.execute(
+                "INSERT INTO followup_events (followup_id, ts_utc, event_type, actor, source_channel, old_status, new_status, detail_json) "
+                "VALUES ('fu_old_leg', '2026-12-01T09:10:00+00:00', 'UNCERTAIN_RESOLVED_SENT', 'owner', 'telegram', 'uncertain_sent', 'completed', ?)",
+                (json.dumps({"message_id": "msg-old-leg-1"}),),
+            )
+            # Foreign uncertain attempt must stay excluded.
+            conn.execute(
+                "INSERT INTO delivery_attempts (attempt_id, followup_id, idempotency_key, bound_fact_id, bound_revision, target_channel, target_recipient, status, created_at_utc, worker_id, lease_generation) "
+                "VALUES ('att_foreign_unc', 'fu_foreign_unc', 'idem_for_unc', 'f_unc_foreign', 1, 'telegram', 'telegram:2', 'uncertain', '2026-12-01T09:05:00+00:00', 'w1', 1)"
+            )
+            # Push both old uncertain attempts outside the 1,000-row display limit with 1,005 newer failed attempts.
+            conn.executemany(
+                "INSERT INTO delivery_attempts (attempt_id, followup_id, idempotency_key, bound_fact_id, bound_revision, target_channel, target_recipient, status, created_at_utc, worker_id, lease_generation) "
+                "VALUES (?, 'fu_old_unc', ?, 'f_unc_old', 1, 'telegram', 'telegram:1', 'failed', ?, 'w1', ?)",
+                [
+                    (f"att_fail_{i:04d}", f"idem_fail_{i:04d}", f"2026-12-10T{(i // 60) % 24:02d}:{i % 60:02d}:00+00:00", i + 2)
+                    for i in range(1005)
+                ],
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+        snap = bridge_reader.bridge_snapshot(
+            self.home, {"status": "ok", "facts": []}, self.policy, self.ctx,
+            now="2026-12-22T10:00:00+00:00", verified_channels=("desktop", "telegram"),
+        )
+        self.assertTrue(snap["attempts_truncated"])
+        by_id = {f["id"]: f for f in snap["followups"]}
+        self.assertNotIn("fu_foreign_unc", by_id)
+        self.assertTrue(by_id["fu_old_unc"]["has_uncertain_attempt"])
+        self.assertEqual(by_id["fu_old_unc"]["operational_bucket"], "uncertain_review")
+        self.assertNotIn("fu_old_unc", [u["followup_id"] for u in snap["upcoming_actions"]])
+        self.assertFalse(by_id["fu_old_leg"]["has_uncertain_attempt"])
+        self.assertEqual(by_id["fu_old_leg"]["operational_bucket"], "completed")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1330,6 +1330,16 @@ def bridge_snapshot(
             fu_source_ok[r["id"]] = bool(bf and bf in auth_facts)
 
         legacy_settled_map = _verified_legacy_settled_uncertain_attempts_ro(conn, fu_ids) if fu_ids else {}
+        uncertain_attempt_fu_ids: set[str] = set()
+        if fu_ids:
+            ph = ",".join("?" for _ in fu_ids)
+            for ur in conn.execute(
+                f"SELECT attempt_id, followup_id FROM delivery_attempts "
+                f"WHERE followup_id IN ({ph}) AND status = 'uncertain'",
+                tuple(fu_ids),
+            ).fetchall():
+                if str(ur["attempt_id"]) not in legacy_settled_map:
+                    uncertain_attempt_fu_ids.add(str(ur["followup_id"]))
         for a in raw_attempts:
             legacy_entry = legacy_settled_map.get(str(a["attempt_id"]))
             if legacy_entry is not None:
@@ -1735,10 +1745,7 @@ def bridge_snapshot(
             safe_last_msg_id = last_sent_msg_id if _is_valid_message_id(last_sent_msg_id, contains_secret_fn) else None
             sends_count_val = int(r.get("sends_count") or 0)
             max_sends_val = int(r.get("max_sends") or 0)
-            has_uncertain_attempt = any(
-                a.get("status") == "uncertain" and not a.get("legacy_settled")
-                for a in fu_attempts
-            )
+            has_uncertain_attempt = fid in uncertain_attempt_fu_ids
             bound_vu_dt = parse_instant(r.get("bound_valid_until_utc"))
             validity_expired = bool(bound_vu_dt is not None and bound_vu_dt <= now_dt)
             bound_vf_dt = parse_instant(r.get("bound_valid_from_utc"))
