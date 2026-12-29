@@ -46,10 +46,13 @@ RECONCILIATION_EVENTS = frozenset({
     "FACT_VALIDITY_EXPIRED",
     "FACT_ARCHIVED",
     "FACT_FORGOTTEN",
+    "FACT_REVOKED",
     "FACT_CONTENT_DRIFT",
     "FACT_FUTURE_VALID",
     "FACT_BECAME_VALID",
     "FACT_MISSING_OR_REVOKED",
+    "STRUCTURED_STATUS_COMPLETED",
+    "STRUCTURED_STATUS_CANCELLED",
     "BINDING_FIELD_INVALID",
     "DEPENDENCY_FACT_CHANGED",
     "DEPENDENCY_FACT_INVALIDATED",
@@ -98,6 +101,9 @@ SAFE_EVENT_DETAIL_SCALARS = frozenset({
     "field_path",
     "value_type",
     "rule",
+    "category",
+    "schedule_policy",
+    "outcome_checkin",
     "attempt_id",
     "message_id",
     "lease_generation",
@@ -425,6 +431,14 @@ def read_bridge_config(home: Path, profile_id: str, owner_user_id: str) -> dict[
     include_unscoped = read_setting("automatic_include_unscoped", False) is True
     raw_hours = read_setting("automatic_recheck_hours", {})
     recheck_hours = dict(raw_hours) if isinstance(raw_hours, dict) else {}
+    safe_recheck_hours = {
+        str(k): v
+        for k, v in recheck_hours.items()
+        if isinstance(k, str)
+        and _SAFE_CODE_RE.fullmatch(k)
+        and isinstance(v, (int, float))
+        and not isinstance(v, bool)
+    }
     cutoff = str(read_setting("automatic_event_recheck_cutoff", DEFAULT_EVENT_RECHECK_CUTOFF) or DEFAULT_EVENT_RECHECK_CUTOFF)
     tz_name = str(read_setting("timezone", "Europe/Athens") or "Europe/Athens").strip()
     try:
@@ -511,6 +525,7 @@ def read_bridge_config(home: Path, profile_id: str, owner_user_id: str) -> dict[
         "show_notification_questions": show_questions,
         "automatic_ceiling": auto_ceiling,
         "automatic_include_unscoped": include_unscoped,
+        "automatic_recheck_hours": safe_recheck_hours,
         "quiet_hours": {"start": quiet_start, "end": quiet_end, "timezone": tz_name},
         "cooldown_minutes": cooldown_min,
         "warnings": warnings,
@@ -1091,6 +1106,8 @@ def _event_category(event_type: str) -> str:
         return "delivery"
     if et in {"OWNER_SCHEDULE_CHANGED", "REVIEW_ENROLLED", "REVIEW_UNENROLLED", "LEASE_EXPIRED_RECLAIMED"}:
         return "scheduling"
+    if et in {"STRUCTURED_STATUS_COMPLETED", "STRUCTURED_STATUS_CANCELLED"}:
+        return "completion"
     if et in RECONCILIATION_EVENTS:
         return "reconciliation"
     if et in {"COMPLETED", "CANCELLED", "TEST_CLEANUP_CANCELLED", "DEADLINE_EXPIRED", "CANDIDATE_CONFIRMED_END"}:
@@ -1410,6 +1427,15 @@ def bridge_snapshot(
         events_out: list[dict[str, Any]] = []
         reconciliation_outcomes: dict[str, int] = {}
         hold_event_counts: dict[str, int] = {}
+        latest_hold_reason_by_fu: dict[str, str] = {}
+        latest_expiry_reason_by_fu: dict[str, str] = {}
+        expiry_event_types = frozenset({
+            "DEADLINE_EXPIRED",
+            "EVENT_POLICY_EXPIRED",
+            "STALE_INACTIVITY_EXPIRED",
+            "FACT_VALIDITY_EXPIRED",
+            "CANDIDATE_STALE_EXPIRED",
+        })
         for ev in raw_events:
             et = str(ev.get("event_type") or "")
             src_ok = fu_source_ok.get(ev["followup_id"], False)
@@ -1424,6 +1450,12 @@ def bridge_snapshot(
                 reconciliation_outcomes[et] = reconciliation_outcomes.get(et, 0) + 1
             if et in HOLD_EVENT_TYPES:
                 hold_event_counts[et] = hold_event_counts.get(et, 0) + 1
+                if ev["followup_id"] not in latest_hold_reason_by_fu:
+                    hr = detail.get("reason")
+                    latest_hold_reason_by_fu[ev["followup_id"]] = str(hr) if isinstance(hr, str) and hr else et
+            if et in expiry_event_types and ev["followup_id"] not in latest_expiry_reason_by_fu:
+                er = detail.get("reason")
+                latest_expiry_reason_by_fu[ev["followup_id"]] = str(er) if isinstance(er, str) and er else et
             events_out.append({
                 "id": ev["id"],
                 "followup_id": ev["followup_id"],
@@ -1453,17 +1485,30 @@ def bridge_snapshot(
 
             # Candidate diagnostics (aggregate counts + safe linked case metadata)
             cand_rows = conn.execute(
-                "SELECT decision, reason, COUNT(*) AS n FROM candidate_cases WHERE scope = ? GROUP BY decision, reason",
+                "SELECT decision, reason, category, COUNT(*) AS n FROM candidate_cases WHERE scope = ? GROUP BY decision, reason, category",
                 (scope_id,),
             ).fetchall()
             decisions: dict[str, int] = {}
             rejections: dict[str, int] = {}
+            reasons_by_decision: dict[str, dict[str, int]] = {}
+            categories: dict[str, int] = {}
+            checkin_cand_decisions: dict[str, int] = {}
+            checkin_cand_reasons: dict[str, dict[str, int]] = {}
             for r in cand_rows:
                 dec = str(r["decision"])
-                decisions[dec] = decisions.get(dec, 0) + int(r["n"])
+                n_val = int(r["n"])
+                rsn = _clean_text(r["reason"] or "unspecified", redact_fn, max_len=120) or "unspecified"
+                cat = str(r["category"] or "").strip() or "unspecified"
+                decisions[dec] = decisions.get(dec, 0) + n_val
+                categories[cat] = categories.get(cat, 0) + n_val
+                dec_reasons = reasons_by_decision.setdefault(dec, {})
+                dec_reasons[rsn] = dec_reasons.get(rsn, 0) + n_val
                 if dec == "rejected":
-                    rsn = str(r["reason"] or "unspecified")
-                    rejections[rsn] = rejections.get(rsn, 0) + int(r["n"])
+                    rejections[rsn] = rejections.get(rsn, 0) + n_val
+                if cat == "outcome_checkin":
+                    checkin_cand_decisions[dec] = checkin_cand_decisions.get(dec, 0) + n_val
+                    ci_reasons = checkin_cand_reasons.setdefault(dec, {})
+                    ci_reasons[rsn] = ci_reasons.get(rsn, 0) + n_val
 
             # Attach candidate metadata only to authorized followups.
             if fu_ids:
@@ -1537,6 +1582,8 @@ def bridge_snapshot(
                 "detected": sum(decisions.values()),
                 "decisions": decisions,
                 "rejections": rejections,
+                "reasons_by_decision": reasons_by_decision,
+                "categories": categories,
                 "automatic_status": auto_status,
                 "automatic_level": int(m5_state.get("level") or 0) if m5_active_grant else 0,
                 "automatic_ceiling": cfg["automatic_ceiling"],
@@ -1584,6 +1631,7 @@ def bridge_snapshot(
                 "automatic_level": candidate_diag["automatic_level"],
                 "automatic_ceiling": cfg["automatic_ceiling"],
                 "automatic_include_unscoped": cfg["automatic_include_unscoped"],
+                "automatic_recheck_hours": cfg.get("automatic_recheck_hours") or {},
                 "quiet_hours": cfg["quiet_hours"],
                 "cooldown_minutes": cfg["cooldown_minutes"],
                 "warnings": list(cfg["warnings"]),
@@ -1782,6 +1830,32 @@ def bridge_snapshot(
             if op_bucket == "actionable_scheduled" and r.get("next_eval_at_utc"):
                 delivery_counters["actionable_scheduled"] += 1
 
+            cand_meta = candidate_by_fu.get(fid)
+            raw_category = (cand_meta.get("category") if cand_meta else None) or safe_cond.get("category") or ""
+            fu_category = _clean_text(raw_category, redact_fn, max_len=64)
+            is_outcome_checkin = (fu_category == "outcome_checkin")
+            scheduling_reason = None
+            if cand_meta:
+                if cand_meta.get("schedule_policy"):
+                    scheduling_reason = _clean_text(cand_meta["schedule_policy"], redact_fn, max_len=120) or None
+                elif cand_meta.get("decision") in {"eligible", "enrolled"} and cand_meta.get("reason"):
+                    scheduling_reason = _clean_text(cand_meta["reason"], redact_fn, max_len=120) or None
+            hold_reason = None
+            if has_restore_hold:
+                hold_reason = "restore_divergence"
+            elif cand_meta and cand_meta.get("decision") in {"proposed", "rejected", "stale"} and cand_meta.get("reason"):
+                hold_reason = _clean_text(cand_meta["reason"], redact_fn, max_len=120) or None
+            elif fid in latest_hold_reason_by_fu and st in {"blocked", "needs_recheck", "needs_rebind_review", "uncertain_sent"}:
+                hold_reason = latest_hold_reason_by_fu[fid]
+            close_reason_clean = _clean_text(r.get("close_reason"), redact_fn, max_len=120)
+            expiry_reason = None
+            if st == "expired" and close_reason_clean:
+                expiry_reason = close_reason_clean
+            elif close_reason_clean and any(tok in close_reason_clean.lower() for tok in ("expir", "stale", "deadline")):
+                expiry_reason = close_reason_clean
+            elif fid in latest_expiry_reason_by_fu and (st in {"expired", "cancelled"} or pending_expiry_reconcile):
+                expiry_reason = latest_expiry_reason_by_fu[fid]
+
             fu_obj = {
                 "id": fid,
                 "visibility": r["visibility"],
@@ -1789,6 +1863,11 @@ def bridge_snapshot(
                 "origin_channel": r.get("origin_channel") or "",
                 "delivery_channel": r.get("delivery_channel") or "",
                 "status": st,
+                "category": fu_category,
+                "is_outcome_checkin": is_outcome_checkin,
+                "scheduling_reason": scheduling_reason,
+                "hold_reason": hold_reason,
+                "expiry_reason": expiry_reason,
                 "operational_bucket": op_bucket,
                 "budget_exhausted": budget_exhausted,
                 "lifetime_sends_used": lifetime_acct["total_used"],
@@ -1802,7 +1881,7 @@ def bridge_snapshot(
                 "has_uncertain_attempt": has_uncertain_attempt,
                 "pending_expiry_reconcile": pending_expiry_reconcile,
                 "is_open": st in OPEN_STATUSES,
-                "close_reason": _clean_text(r.get("close_reason"), redact_fn, max_len=120),
+                "close_reason": close_reason_clean,
                 "closed_from_channel": r.get("closed_from_channel") or "",
                 "title": title,
                 "title_redacted": not src_ok,
@@ -1845,7 +1924,7 @@ def bridge_snapshot(
                 "dependency_fact_id": dep_fact_id,
                 "condition": safe_cond,
                 "fact_links": links_by_fu.get(fid, []),
-                "candidate": candidate_by_fu.get(fid),
+                "candidate": cand_meta,
                 "created_at": to_athens_iso(r.get("created_at_utc")),
                 "updated_at": to_athens_iso(r.get("updated_at_utc")),
             }
@@ -1856,6 +1935,8 @@ def bridge_snapshot(
                     "title": title,
                     "title_redacted": not src_ok,
                     "status": st,
+                    "category": fu_category,
+                    "is_outcome_checkin": is_outcome_checkin,
                     "operational_bucket": op_bucket,
                     "applicable_channel": app_ch,
                     "trigger_kind": fu_obj["trigger_kind"],
@@ -1880,6 +1961,38 @@ def bridge_snapshot(
             "reservation_quarantined": 1 if (reservation and reservation["status"] == "quarantined") else 0,
             "source_redacted": source_redacted_count,
             "events": hold_event_counts,
+        }
+
+        checkin_fus = [f for f in followups_out if f.get("is_outcome_checkin")]
+        checkin_buckets: dict[str, int] = {}
+        checkin_statuses: dict[str, int] = {}
+        checkin_delivery: dict[str, int] = {}
+        for cf in checkin_fus:
+            cb = cf["operational_bucket"]
+            checkin_buckets[cb] = checkin_buckets.get(cb, 0) + 1
+            cs = cf["status"]
+            checkin_statuses[cs] = checkin_statuses.get(cs, 0) + 1
+            cd = cf["latest_delivery_state"]
+            checkin_delivery[cd] = checkin_delivery.get(cd, 0) + 1
+        recheck_hours_cfg = operational_mode.get("automatic_recheck_hours") if operational_mode.get("available") else None
+        checkin_policy_hours = (
+            recheck_hours_cfg.get("outcome_checkin")
+            if isinstance(recheck_hours_cfg, dict) and "outcome_checkin" in recheck_hours_cfg
+            else None
+        )
+        outcome_checkin_summary = {
+            "available": True,
+            "policy_recheck_hours": checkin_policy_hours,
+            "followup_count": len(checkin_fus),
+            "statuses": checkin_statuses,
+            "operational_buckets": checkin_buckets,
+            "delivery_states": checkin_delivery,
+            "candidate_decisions": checkin_cand_decisions if cfg.get("available") else None,
+            "candidate_reasons_by_decision": checkin_cand_reasons if cfg.get("available") else None,
+            "note": (
+                "Διακρίνονται επιβεβαιωμένη αποστολή (receipt), απόπειρα χωρίς επιβεβαίωση, αβέβαιη αποστολή και μη διαθέσιμη τηλεμετρία υποψηφίων. "
+                "Δεν ανακατασκευάζονται ελλείποντα συμβάντα."
+            ),
         }
 
         scope_desc = (
@@ -1917,6 +2030,7 @@ def bridge_snapshot(
             "reconciliation_outcomes": reconciliation_outcomes,
             "hold_reasons": hold_reasons,
             "candidate_diagnostics": candidate_diag,
+            "outcome_checkin_summary": outcome_checkin_summary,
             "review_telemetry": review_telemetry,
             "cursors": cursors,
             "truncated": followups_truncated,
@@ -1962,6 +2076,7 @@ def safe_check_summary(bridge_snap: dict[str, Any]) -> dict[str, Any]:
         "channels": bridge_snap.get("channels") or {},
         "delivery_counters": bridge_snap.get("delivery_counters"),
         "candidates_detected": cand.get("detected") if cand.get("available") else None,
+        "outcome_checkin_followups": (bridge_snap.get("outcome_checkin_summary") or {}).get("followup_count"),
         "recent_candidates_count": len(bridge_snap.get("recent_candidates") or []),
         "source_redacted": (bridge_snap.get("hold_reasons") or {}).get("source_redacted"),
         "duration_ms": bridge_snap.get("duration_ms"),

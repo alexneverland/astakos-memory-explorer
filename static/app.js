@@ -60,7 +60,7 @@
   ];
 
   const STAGE_EVENT_MAP = {
-    memory: ["CREATED", "FACT_BECAME_VALID", "FACT_FUTURE_VALID", "FACT_CONTENT_DRIFT", "FACT_VALIDITY_EXPIRED", "FACT_ARCHIVED", "FACT_FORGOTTEN", "FACT_MISSING_OR_REVOKED"],
+    memory: ["CREATED", "FACT_BECAME_VALID", "FACT_FUTURE_VALID", "FACT_CONTENT_DRIFT", "FACT_VALIDITY_EXPIRED", "FACT_ARCHIVED", "FACT_FORGOTTEN", "FACT_REVOKED", "FACT_MISSING_OR_REVOKED"],
     candidate: ["CANDIDATE_RECONCILED", "CANDIDATE_HELD_RECHECK", "CANDIDATE_STALE_EXPIRED", "CANDIDATE_ORPHAN_QUARANTINE"],
     enrollment: ["CREATED", "REVIEW_ENROLLED", "REVIEW_UNENROLLED"],
     review: ["REVIEW_ENROLLED", "OWNER_SCHEDULE_CHANGED", "LEASE_EXPIRED_RECLAIMED"],
@@ -71,13 +71,14 @@
       "REBOUND_UPDATE", "REBOUND_MERGE", "REBOUND_RESCHEDULED", "SPLIT_REBIND_REVIEW",
       "REBIND_RESOLVED", "REBIND_RESOLVED_FUTURE_VALID", "REBIND_RESOLVED_NEEDS_RECHECK", "REBIND_RESOLVED_RESCHEDULED",
       "CANDIDATE_RECONCILED", "CANDIDATE_CONFIRMED_END", "CANDIDATE_HELD_RECHECK", "CANDIDATE_STALE_EXPIRED",
-      "CANDIDATE_ORPHAN_QUARANTINE", "FACT_VALIDITY_EXPIRED", "FACT_ARCHIVED", "FACT_FORGOTTEN", "FACT_CONTENT_DRIFT",
+      "CANDIDATE_ORPHAN_QUARANTINE", "FACT_VALIDITY_EXPIRED", "FACT_ARCHIVED", "FACT_FORGOTTEN", "FACT_REVOKED", "FACT_CONTENT_DRIFT",
       "FACT_FUTURE_VALID", "FACT_BECAME_VALID", "FACT_MISSING_OR_REVOKED", "BINDING_FIELD_INVALID",
       "DEPENDENCY_FACT_CHANGED", "DEPENDENCY_FACT_INVALIDATED", "DEPENDENCY_TERMINATED", "DEPENDENCY_CYCLE_DETECTED",
       "ASTAKOS_RESTORE_DETECTED", "RESTORE_DIVERGENCE_RESOLVED", "RESTORE_DIVERGENCE_RESOLVED_FUTURE_VALID",
       "RESTORE_DIVERGENCE_RESOLVED_NEEDS_RECHECK", "RESTORE_DIVERGENCE_CANCELLED",
+      "STRUCTURED_STATUS_COMPLETED", "STRUCTURED_STATUS_CANCELLED",
     ],
-    outcome: ["COMPLETED", "CANCELLED", "TEST_CLEANUP_CANCELLED", "DEADLINE_EXPIRED", "CANDIDATE_CONFIRMED_END", "OWNER_SCHEDULE_CHANGED", "REBOUND_RESCHEDULED"],
+    outcome: ["COMPLETED", "CANCELLED", "TEST_CLEANUP_CANCELLED", "DEADLINE_EXPIRED", "CANDIDATE_CONFIRMED_END", "STRUCTURED_STATUS_COMPLETED", "STRUCTURED_STATUS_CANCELLED", "OWNER_SCHEDULE_CHANGED", "REBOUND_RESCHEDULED"],
   };
 
   const state = {
@@ -96,6 +97,7 @@
     browserFilters: {
       search: "",
       status: "all",
+      feedback: "all",
       type: "all",
       entity: "all",
       domain: "all",
@@ -110,6 +112,7 @@
       predicate: "all",
       channel: "all",
       hopMode: "all",
+      status: "current",
       showHistorical: false,
       showIsolated: true,
     },
@@ -144,6 +147,7 @@
       search: "",
       status: "all",
       trigger: "all",
+      category: "all",
       channel: "all",
       delivery: "all",
       source: "all",
@@ -311,7 +315,7 @@
 
   function buildSyntheticDemoSnapshot() {
     const nowIso = "2026-12-18T19:30:00+02:00";
-    return {
+    const snap = {
       schema: 3,
       display_timezone: DISPLAY_TZ,
       scope: "Συνθετική επίδειξη • owner-wide desktop, telegram",
@@ -1225,6 +1229,253 @@
         duration_ms: 0.7,
       },
     };
+    // Phase 3.5 synthetic enrichment (feedback, temporal validity, graph provenance, outcome check-ins)
+    snap.facts.push(
+      {
+        id: "demo-f9",
+        entity_id: "ent-beacon",
+        entity: "Beacon",
+        attribute: "certificate",
+        domain: "security",
+        memory_type: "temporary_state",
+        slot_key: "beacon.tls_cert",
+        content: "Το πιστοποιητικό TLS του κόμβου Beacon λήγει σύντομα (21 Δεκ. 2026).",
+        verification_state: "user_confirmed",
+        confidence: 0.94,
+        importance: 0.82,
+        status: "active",
+        effective_status: "active",
+        revision: 1,
+        observed_at: "2026-12-15T09:00:00+02:00",
+        valid_from: "2026-12-15T09:00:00+02:00",
+        valid_until: "2026-12-21T20:00:00+02:00",
+        created_at: "2026-12-15T09:00:00+02:00",
+        updated_at: "2026-12-15T09:00:00+02:00",
+        origin_channel: "desktop",
+        provenance_source: "curator",
+        recall_count: 1,
+        last_recalled_at: "2026-12-18T08:00:00+02:00",
+        superseded_by: null,
+        superseded_by_ids: [],
+        merged_from: [],
+        valid_from_valid: true,
+        valid_until_state: "valid",
+        timestamp_invalid: false,
+        temporal_state: "active",
+        expiring_soon: true,
+        days_until_expiry: 3.02,
+        starts_in_days: null,
+      },
+      {
+        id: "demo-f10",
+        entity_id: "ent-vortex",
+        entity: "Vortex",
+        attribute: "planned_upgrade",
+        domain: "infrastructure",
+        memory_type: "event",
+        slot_key: "vortex.upgrade_window",
+        content: "Προγραμματισμένη αναβάθμιση Vortex στις 23 Δεκ. 2026 10:00 (future valid).",
+        verification_state: "user_confirmed",
+        confidence: 0.9,
+        importance: 0.78,
+        status: "active",
+        effective_status: "future",
+        revision: 1,
+        observed_at: "2026-12-18T11:00:00+02:00",
+        valid_from: "2026-12-23T10:00:00+02:00",
+        valid_until: "2026-12-23T14:00:00+02:00",
+        created_at: "2026-12-18T11:00:00+02:00",
+        updated_at: "2026-12-18T11:00:00+02:00",
+        origin_channel: "telegram",
+        provenance_source: "curator",
+        recall_count: 0,
+        last_recalled_at: null,
+        superseded_by: null,
+        superseded_by_ids: [],
+        merged_from: [],
+        valid_from_valid: true,
+        valid_until_state: "valid",
+        timestamp_invalid: false,
+        temporal_state: "future",
+        expiring_soon: false,
+        days_until_expiry: null,
+        starts_in_days: 4.6,
+      }
+    );
+    snap.statuses.active = 7;
+    snap.statuses.future = 1;
+    const demoFbMap = {
+      "demo-f1": { observed: true, helpful_count: 3, irrelevant_count: 0, last_feedback_kind: "helpful", last_feedback_at: "2026-12-18T12:15:00+02:00" },
+      "demo-f2": { observed: true, helpful_count: 0, irrelevant_count: 0, last_feedback_kind: "outdated", last_feedback_at: "2026-12-17T16:40:00+02:00" },
+      "demo-f3": { observed: true, helpful_count: 0, irrelevant_count: 1, last_feedback_kind: "irrelevant", last_feedback_at: "2026-12-16T09:10:00+02:00" },
+    };
+    const factByIdDemo = new Map();
+    for (const df of snap.facts) {
+      if (!df.observed_at) df.observed_at = df.created_at;
+      if (!Array.isArray(df.superseded_by_ids)) df.superseded_by_ids = [];
+      if (!Array.isArray(df.merged_from)) df.merged_from = [];
+      if (df.valid_until_state === undefined) df.valid_until_state = df.valid_until ? "valid" : "unset";
+      if (df.valid_from_valid === undefined) df.valid_from_valid = true;
+      if (df.timestamp_invalid === undefined) df.timestamp_invalid = false;
+      if (df.temporal_state === undefined) df.temporal_state = df.effective_status;
+      if (df.expiring_soon === undefined) df.expiring_soon = false;
+      df.feedback = demoFbMap[df.id] || { observed: false, helpful_count: null, irrelevant_count: null, last_feedback_kind: "", last_feedback_at: null };
+      factByIdDemo.set(df.id, df);
+    }
+    snap.feedback_summary = {
+      status: "observed",
+      reason: null,
+      facts_with_feedback: 3,
+      facts_zero_counts: 1,
+      total_helpful: 3,
+      total_irrelevant: 1,
+      by_kind: { helpful: 1, outdated: 1, irrelevant: 1 },
+      last_feedback_at: "2026-12-18T12:15:00+02:00",
+      note: "Η ανατροφοδότηση (fact_feedback) αντανακλά σήματα σχετικότητας/χρησιμότητας και δεν αποδεικνύει ορθότητα ή ανακρίβεια ενός γεγονότος.",
+    };
+    snap.temporal_summary = {
+      expiring_soon_days: 7,
+      expiring_soon_count: 1,
+      future_valid_count: 1,
+      expired_count: 1,
+      superseded_count: 1,
+      archived_count: 1,
+      invalid_timestamp_count: 0,
+      unset_valid_until_count: 6,
+      active_with_expiry_count: 1,
+      expiring_soon: [
+        { id: "demo-f9", entity: "Beacon", attribute: "certificate", memory_type: "temporary_state", applicable_channel: "", valid_from: "2026-12-15T09:00:00+02:00", valid_until: "2026-12-21T20:00:00+02:00", days_until_expiry: 3.02, starts_in_days: null, content_preview: "Το πιστοποιητικό TLS του κόμβου Beacon λήγει σύντομα (21 Δεκ. 2026)." },
+      ],
+      future_valid: [
+        { id: "demo-f10", entity: "Vortex", attribute: "planned_upgrade", memory_type: "event", applicable_channel: "", valid_from: "2026-12-23T10:00:00+02:00", valid_until: "2026-12-23T14:00:00+02:00", days_until_expiry: null, starts_in_days: 4.6, content_preview: "Προγραμματισμένη αναβάθμιση Vortex στις 23 Δεκ. 2026 10:00 (future valid)." },
+      ],
+      note: "Η απουσία ή η μη έγκυρη τιμή valid_until δεν ερμηνεύεται ως μόνιμη εγκυρότητα. Τα χρονικά παράθυρα υπολογίζονται σε Europe/Athens.",
+    };
+    snap.historical_relations.push(
+      {
+        id: "demo-r-exp", subject_entity_id: "ent-beacon", subject_name: "Beacon", predicate: "maintenance_window",
+        object_entity_id: "ent-atlas", object_name: "Atlas", polarity: "positive", confidence: 0.85,
+        status: "active", effective_status: "expired", temporal_state: "expired", applicable_channel: "",
+        source_fact_id: "demo-f7", valid_from: "2026-12-11T09:00:00+02:00", valid_until: "2026-12-12T23:59:59+02:00",
+      },
+      {
+        id: "demo-r-fut", subject_entity_id: "ent-vortex", subject_name: "Vortex", predicate: "scheduled_upgrade_on",
+        object_entity_id: "ent-atlas", object_name: "Atlas", polarity: "positive", confidence: 0.9,
+        status: "active", effective_status: "future", temporal_state: "future", applicable_channel: "",
+        source_fact_id: "demo-f10", valid_from: "2026-12-23T10:00:00+02:00", valid_until: "2026-12-23T14:00:00+02:00",
+      }
+    );
+    snap.relationship_statuses.expired = 1;
+    snap.relationship_statuses.future = 1;
+    for (const rel of [...snap.relations, ...snap.historical_relations]) {
+      const sf = factByIdDemo.get(rel.source_fact_id) || {};
+      rel.temporal_state = rel.temporal_state || rel.effective_status;
+      rel.valid_from_valid = true;
+      rel.valid_until_state = rel.valid_until ? "valid" : "unset";
+      rel.timestamp_invalid = false;
+      rel.source_origin_channel = sf.origin_channel || "";
+      rel.source_provenance = sf.provenance_source || "";
+      rel.source_verification_state = sf.verification_state || "";
+      rel.source_effective_status = sf.effective_status || "";
+    }
+    snap.bridge.operational_mode.automatic_recheck_hours = { outcome_checkin: 24, repair: 48 };
+    snap.bridge.candidate_diagnostics.reasons_by_decision = {
+      rejected: { unsupported_structure: 7, unconfirmed: 3, checkin_has_reminder_anchor: 1 },
+      enrolled: { outcome_checkin: 1, explicit_schedule: 2 },
+      suppressed: { duplicate_episode: 3 },
+      proposed: { outcome_checkin_policy_disabled: 1 },
+    };
+    snap.bridge.candidate_diagnostics.categories = { outcome_checkin: 3, recheck: 8, repair: 7 };
+    snap.bridge.followups.push({
+      id: "demo-fu-7",
+      visibility: "user_private",
+      origin_channel: "telegram",
+      delivery_channel: "telegram",
+      status: "active",
+      category: "outcome_checkin",
+      is_outcome_checkin: true,
+      scheduling_reason: "outcome_checkin",
+      hold_reason: null,
+      expiry_reason: null,
+      operational_bucket: "actionable_scheduled",
+      is_open: true,
+      close_reason: "",
+      closed_from_channel: "",
+      title: "Πώς πήγε η ανανέωση TLS πιστοποιητικού Beacon;",
+      title_redacted: false,
+      trigger_kind: "scheduled_recheck",
+      timezone: DISPLAY_TZ,
+      next_eval_at: "2026-12-22T10:00:00+02:00",
+      deadline: "2026-12-23T20:00:00+02:00",
+      is_due: false,
+      sends_count: 0,
+      max_sends: 1,
+      backoff_step: 0,
+      last_sent_at: null,
+      last_sent_msg_id: null,
+      last_sent_fact_id: null,
+      last_sent_revision: null,
+      last_sent_summary: "",
+      latest_delivery_state: "scheduled",
+      attempt_count: 0,
+      receipt_evidence_count: 0,
+      has_active_lease: false,
+      lease_until: null,
+      lease_generation: 0,
+      has_restore_hold: false,
+      state_version: 1,
+      source_authorized: true,
+      source_fact_accessible: true,
+      source_state: "bound_current",
+      bound_fact_id: "demo-f9",
+      bound_revision: 1,
+      bound_slot_key: "beacon.tls_cert",
+      bound_entity: "Beacon",
+      bound_attribute: "certificate",
+      bound_valid_from: "2026-12-15T09:00:00+02:00",
+      bound_valid_until: "2026-12-21T20:00:00+02:00",
+      source_fact_effective_status: "active",
+      source_fact_current_revision: 1,
+      source_superseded_by: null,
+      root_fact_id: "demo-f9",
+      dependency_followup_id: null,
+      dependency_fact_id: null,
+      condition: { category: "outcome_checkin", bridge_m4_review: true, bridge_m4_enrollment: "auto", event_policy_expiry: "2026-12-23T20:00:00+02:00", binding_field_path: null, has_dependency_rule: false },
+      fact_links: [{ role: "primary", fact_id: "demo-f9", accessible: true, ref_state: "authorized", linked_revision: 1, current_revision: 1, fact_effective_status: "active", linked_at: "2026-12-15T09:05:00+02:00" }],
+      candidate: { id: "demo-cand-7", decision: "enrolled", reason: "outcome_checkin", category: "outcome_checkin", semantic: "outcome_checkin", classifier: "deterministic", schedule_policy: "outcome_checkin", trigger_kind: "scheduled_recheck", next_eval_at: "2026-12-22T10:00:00+02:00", deadline: "2026-12-23T20:00:00+02:00", created_at: "2026-12-15T09:05:00+02:00", updated_at: "2026-12-15T09:05:00+02:00" },
+      created_at: "2026-12-15T09:05:00+02:00",
+      updated_at: "2026-12-15T09:05:00+02:00",
+    });
+    for (const bf of snap.bridge.followups) {
+      if (bf.category === undefined) bf.category = (bf.condition && bf.condition.category) || "";
+      if (bf.is_outcome_checkin === undefined) bf.is_outcome_checkin = bf.category === "outcome_checkin";
+      if (bf.scheduling_reason === undefined) bf.scheduling_reason = bf.is_outcome_checkin ? "outcome_checkin" : null;
+      if (bf.hold_reason === undefined) bf.hold_reason = bf.has_restore_hold ? "restore_divergence" : null;
+      if (bf.expiry_reason === undefined) bf.expiry_reason = (bf.close_reason && /expir|stale|deadline/i.test(bf.close_reason)) ? bf.close_reason : null;
+    }
+    snap.bridge.statuses.active = (snap.bridge.statuses.active || 0) + 1;
+    snap.bridge.upcoming_actions.push({
+      followup_id: "demo-fu-7", title: "Πώς πήγε η ανανέωση TLS πιστοποιητικού Beacon;", title_redacted: false,
+      status: "active", category: "outcome_checkin", is_outcome_checkin: true, operational_bucket: "actionable_scheduled",
+      trigger_kind: "scheduled_recheck", delivery_channel: "telegram", next_eval_at: "2026-12-22T10:00:00+02:00",
+      deadline: "2026-12-23T20:00:00+02:00", is_due: false, sends_count: 0, max_sends: 1, latest_delivery_state: "scheduled", source_authorized: true,
+    });
+    snap.bridge.outcome_checkin_summary = {
+      available: true,
+      policy_recheck_hours: 24,
+      followup_count: 1,
+      statuses: { active: 1 },
+      operational_buckets: { actionable_scheduled: 1 },
+      delivery_states: { scheduled: 1 },
+      candidate_decisions: { enrolled: 1, proposed: 1, rejected: 1 },
+      candidate_reasons_by_decision: {
+        enrolled: { outcome_checkin: 1 },
+        proposed: { outcome_checkin_policy_disabled: 1 },
+        rejected: { checkin_has_reminder_anchor: 1 },
+      },
+      note: "Διακρίνονται επιβεβαιωμένη αποστολή (receipt), απόπειρα χωρίς επιβεβαίωση, αβέβαιη αποστολή και μη διαθέσιμη τηλεμετρία υποψηφίων.",
+    };
+    return snap;
   }
 
   function extractTokenFromFragment() {
@@ -1250,7 +1501,7 @@
       "demo-banner", "exit-demo-btn", "error-banner", "error-title", "error-message",
       "truncation-banner", "truncation-message",
       "overview-kpis", "overview-meta-bar", "overview-bridge-body", "overview-bridge-snapshot-note",
-      "overview-open-bridge",
+      "overview-open-bridge", "overview-temporal-body",
       "chart-statuses", "chart-types", "chart-domains",
       "chart-status-denom", "chart-type-denom", "chart-domain-denom",
       "act-sub-feed", "act-sub-recall", "act-poll-status",
@@ -1264,19 +1515,19 @@
       "rec-channel", "rec-method", "rec-date", "rec-hops", "rec-latency", "rec-result", "rec-reset",
       "rec-count", "rec-retention-meta", "rec-list", "rec-detail",
       "graph-observed-banner", "graph-observed-text", "graph-clear-observed",
-      "browser-search", "browser-status", "browser-type", "browser-entity", "browser-domain",
+      "browser-search", "browser-status", "browser-feedback", "browser-type", "browser-entity", "browser-domain",
       "browser-origin", "browser-channel", "browser-verification", "browser-sort", "browser-reset",
       "browser-count", "browser-prev", "browser-page-info", "browser-next",
       "browser-list", "browser-detail",
       "graph-search", "graph-polarity", "graph-predicate", "graph-channel", "graph-hop-mode",
-      "graph-show-historical", "graph-show-isolated",
+      "graph-status", "graph-show-historical", "graph-show-isolated",
       "graph-zoom-in", "graph-zoom-out", "graph-zoom-reset", "graph-summary", "graph-recall-note",
       "graph-empty-banner", "graph-try-demo", "graph-svg", "graph-viewport",
       "graph-edges", "graph-nodes", "graph-inspector",
       "bridge-unavailable-banner", "bridge-unavailable-reason", "bridge-try-demo",
       "bridge-warnings-host", "bridge-content-shell", "bridge-status-strip",
       "bridge-kpis", "bridge-upcoming-list",
-      "bridge-search", "bridge-status-filter", "bridge-trigger-filter", "bridge-channel-filter",
+      "bridge-search", "bridge-status-filter", "bridge-trigger-filter", "bridge-category-filter", "bridge-channel-filter",
       "bridge-delivery-filter", "bridge-source-filter", "bridge-reset",
       "bridge-count", "bridge-list", "bridge-detail",
       "bt-search", "bt-category", "bt-type", "bt-case", "bt-severity", "bt-sort", "bt-reset",
@@ -1284,8 +1535,9 @@
       "timeline-search", "timeline-action", "timeline-source", "timeline-reset",
       "timeline-count", "timeline-list",
       "diag-curator-host", "diag-rel-host", "diag-rel-quality-host", "diag-rel-status-host",
+      "diag-feedback-host",
       "diag-bridge-candidates", "diag-bridge-holds", "diag-bridge-reconcile",
-      "diag-bridge-delivery", "diag-bridge-health",
+      "diag-bridge-delivery", "diag-bridge-checkins", "diag-bridge-health",
     ];
     for (const id of ids) {
       dom[id] = document.getElementById(id);
@@ -1594,11 +1846,74 @@
     body.appendChild(meta);
   }
 
+  function renderOverviewTemporalSummary() {
+    const host = dom["overview-temporal-body"];
+    clearNode(host);
+    const snap = state.snapshot;
+    const tm = snap && snap.temporal_summary;
+    if (!tm) {
+      host.appendChild(el("div", "muted-note", "Μη διαθέσιμη χρονική σύνοψη."));
+      return;
+    }
+    const grid = el("div", "kpi-grid");
+    const specs = [
+      ["Λήγουν ≤" + (tm.expiring_soon_days || 7) + " ημ.", tm.expiring_soon_count ?? 0, "Ενεργές με κοντινή λήξη", (tm.expiring_soon_count || 0) > 0 ? "kpi-expired" : "kpi-archived"],
+      ["Μελλοντικές (future)", tm.future_valid_count ?? 0, "valid_from στο μέλλον", (tm.future_valid_count || 0) > 0 ? "kpi-accent" : "kpi-archived"],
+      ["Μη έγκυρες χρονοσημ.", tm.invalid_timestamp_count ?? 0, "Δεν θεωρούνται μόνιμες", (tm.invalid_timestamp_count || 0) > 0 ? "kpi-forgotten" : "kpi-archived"],
+      ["Ενεργές με valid_until", tm.active_with_expiry_count ?? 0, "Με ρητή ημερομηνία λήξης", "kpi-active"],
+      ["Χωρίς valid_until", tm.unset_valid_until_count ?? 0, "Δεν σημαίνει μόνιμη ισχύ", "kpi-archived"],
+    ];
+    for (const [label, val, sub, cls] of specs) {
+      const card = el("div", "kpi-card " + cls);
+      card.appendChild(el("span", "kpi-label", label));
+      card.appendChild(el("span", "kpi-value", String(val)));
+      card.appendChild(el("span", "kpi-sub", sub));
+      grid.appendChild(card);
+    }
+    host.appendChild(grid);
+
+    const expList = tm.expiring_soon || [];
+    const futList = tm.future_valid || [];
+    if (expList.length || futList.length) {
+      const listsWrap = el("div", "diag-grid");
+      const makeCol = (title, items, fmtMeta) => {
+        const box = el("div", "sub-list");
+        box.appendChild(el("h3", null, `${title} (${items.length})`));
+        if (!items.length) {
+          box.appendChild(el("div", "muted-note", "Καμία εγγραφή."));
+        } else {
+          for (const it of items.slice(0, 6)) {
+            const btn = el("button", "link-btn", `${fmtMeta(it)} · ${(it.entity ? `[${it.entity}] ` : "")}${it.content_preview || it.id}`);
+            btn.type = "button";
+            btn.addEventListener("click", () => jumpToFact(it.id));
+            box.appendChild(btn);
+          }
+        }
+        return box;
+      };
+      listsWrap.appendChild(makeCol(
+        `Επερχόμενες λήξεις (≤${tm.expiring_soon_days || 7} ημ.)`,
+        expList,
+        (it) => formatDate(it.valid_until)
+      ));
+      listsWrap.appendChild(makeCol(
+        "Μελλοντική εγκυρότητα (future)",
+        futList,
+        (it) => `από ${formatDate(it.valid_from)}`
+      ));
+      host.appendChild(listsWrap);
+    }
+    if (tm.note) {
+      host.appendChild(el("div", "muted-note", tm.note));
+    }
+  }
+
   function renderOverview() {
     const snap = state.snapshot;
     clearNode(dom["overview-kpis"]);
     clearNode(dom["overview-meta-bar"]);
     renderOverviewBridgeSummary();
+    renderOverviewTemporalSummary();
     if (!snap) {
       clearNode(dom["chart-statuses"]);
       clearNode(dom["chart-types"]);
@@ -1624,6 +1939,11 @@
         key: "future", label: "Μελλοντικές (future)", val: st.future, sub: "valid_from στο μέλλον", cls: "kpi-accent",
       });
     }
+    if ((st.revoked || 0) > 0) {
+      kpiSpecs.splice(5, 0, {
+        key: "revoked", label: "Ανακλημένες (πλήθος μόνο)", val: st.revoked, sub: "Το περιεχόμενο αποκρύπτεται", cls: "kpi-forgotten",
+      });
+    }
 
     for (const k of kpiSpecs) {
       const card = el("div", "kpi-card " + k.cls);
@@ -1647,7 +1967,7 @@
       dom["overview-meta-bar"].appendChild(pair);
     }
 
-    const statusOrder = ["active", "expired", "superseded", "archived", "future", "forgotten"];
+    const statusOrder = ["active", "expired", "superseded", "archived", "future", "revoked", "forgotten"];
     const statusRows = statusOrder
       .filter((k) => (st[k] || 0) > 0)
       .map((k) => ({ label: k, count: st[k], barClass: "bar-" + k }));
@@ -1718,11 +2038,27 @@
       if (f.status === "current_only" && item.effective_status !== "active") {
         return false;
       }
+      if (f.status === "expiring_soon" && !item.expiring_soon) {
+        return false;
+      }
+      if (f.status === "invalid_timestamp" && !item.timestamp_invalid) {
+        return false;
+      }
       if (f.status === "historical_only" && item.effective_status === "active") {
         return false;
       }
-      if (!["all", "current_only", "historical_only"].includes(f.status) && item.effective_status !== f.status) {
+      if (!["all", "current_only", "expiring_soon", "invalid_timestamp", "historical_only"].includes(f.status) && item.effective_status !== f.status) {
         return false;
+      }
+      if (f.feedback && f.feedback !== "all") {
+        const fb = item.feedback;
+        if (f.feedback === "unavailable" && fb !== null) return false;
+        if (f.feedback === "no_observations" && !(fb && !fb.observed)) return false;
+        if (f.feedback === "with_feedback" && !(fb && fb.observed)) return false;
+        if (f.feedback === "zero_counts" && !(fb && fb.observed && fb.helpful_count === 0 && fb.irrelevant_count === 0)) return false;
+        if (f.feedback === "helpful" && !(fb && fb.observed && (fb.helpful_count > 0 || fb.last_feedback_kind === "helpful"))) return false;
+        if (f.feedback === "irrelevant" && !(fb && fb.observed && (fb.irrelevant_count > 0 || fb.last_feedback_kind === "irrelevant"))) return false;
+        if (f.feedback === "outdated" && !(fb && fb.observed && fb.last_feedback_kind === "outdated")) return false;
       }
       if (f.type !== "all" && item.memory_type !== f.type) {
         return false;
@@ -1761,6 +2097,21 @@
       if (f.sort === "updated_asc") {
         return String(a.updated_at).localeCompare(String(b.updated_at));
       }
+      if (f.sort === "valid_until_asc") {
+        const ta = a.valid_until && a.valid_until_state === "valid" ? Date.parse(a.valid_until) : Number.POSITIVE_INFINITY;
+        const tb = b.valid_until && b.valid_until_state === "valid" ? Date.parse(b.valid_until) : Number.POSITIVE_INFINITY;
+        return ta - tb;
+      }
+      if (f.sort === "helpful_desc") {
+        const ha = a.feedback && a.feedback.observed ? Number(a.feedback.helpful_count || 0) : -1;
+        const hb = b.feedback && b.feedback.observed ? Number(b.feedback.helpful_count || 0) : -1;
+        return hb - ha;
+      }
+      if (f.sort === "irrelevant_desc") {
+        const ia = a.feedback && a.feedback.observed ? Number(a.feedback.irrelevant_count || 0) : -1;
+        const ib = b.feedback && b.feedback.observed ? Number(b.feedback.irrelevant_count || 0) : -1;
+        return ib - ia;
+      }
       if (f.sort === "confidence_desc") {
         return (Number(b.confidence) || 0) - (Number(a.confidence) || 0);
       }
@@ -1784,11 +2135,12 @@
     }
     state.selectedFactId = factId;
     state.browserFilters = {
-      search: "", status: "all", type: "all", entity: "all",
+      search: "", status: "all", feedback: "all", type: "all", entity: "all",
       domain: "all", origin: "all", channel: "all", verification: "all", sort: "updated_desc",
     };
     dom["browser-search"].value = "";
     dom["browser-status"].value = "all";
+    dom["browser-feedback"].value = "all";
     dom["browser-sort"].value = "updated_desc";
     syncBrowserSelects();
     const list = filteredFacts();
@@ -1804,9 +2156,10 @@
     }
     state.selectedBridgeId = followupId;
     state.selectedBridgeStage = null;
-    state.bridgeFilters = { search: "", status: "all", trigger: "all", channel: "all", delivery: "all", source: "all" };
+    state.bridgeFilters = { search: "", status: "all", trigger: "all", category: "all", channel: "all", delivery: "all", source: "all" };
     dom["bridge-search"].value = "";
     dom["bridge-status-filter"].value = "all";
+    dom["bridge-category-filter"].value = "all";
     dom["bridge-delivery-filter"].value = "all";
     dom["bridge-source-filter"].value = "all";
     setActiveTab("bridge");
@@ -1839,6 +2192,9 @@
     pane.appendChild(el("div", "detail-content-box", fact.content));
 
     const kv = el("div", "kv-grid");
+    const validUntilLabel = fact.valid_until_state === "invalid"
+      ? `Μη έγκυρη χρονοσήμανση (${String(fact.valid_until)})`
+      : (fact.valid_until ? formatDate(fact.valid_until) : "Χωρίς λήξη (δεν υποθέτει μόνιμη εγκυρότητα)");
     const pairs = [
       ["ID", fact.id, true],
       ["Οντότητα", fact.entity || "—", false],
@@ -1849,8 +2205,10 @@
       ["Βεβαιότητα (Confidence)", String(fact.confidence ?? "—"), false],
       ["Σπουδαιότητα (Importance)", String(fact.importance ?? "—"), false],
       ["Ακατέργαστο status", fact.status, false],
-      ["Ισχύει από", formatDate(fact.valid_from), false],
-      ["Ισχύει έως", fact.valid_until ? formatDate(fact.valid_until) : "Αόριστο", false],
+      ["Χρονική κατάσταση", fact.temporal_state || fact.effective_status, false],
+      ["Καταγράφηκε (observed_at)", fact.observed_at ? formatDate(fact.observed_at) : "—", false],
+      ["Ισχύει από", fact.valid_from_valid === false ? `Μη έγκυρη (${String(fact.valid_from || "")})` : formatDate(fact.valid_from), false],
+      ["Ισχύει έως", validUntilLabel, false],
       ["Κανάλι Scope", fact.applicable_channel || "channel-neutral", false],
       ["Κανάλι προέλευσης", fact.origin_channel || "—", false],
       ["Πηγή (Provenance)", fact.provenance_source || "—", false],
@@ -1866,17 +2224,62 @@
     }
     pane.appendChild(kv);
 
+    // Feedback section (distinguishes unavailable table, no observations, and zero counts)
+    const fbBox = el("div", "sub-list");
+    fbBox.appendChild(el("h3", null, "Ανατροφοδότηση (fact_feedback)"));
+    if (fact.feedback === null || fact.feedback === undefined) {
+      fbBox.appendChild(el("div", "muted-note", "Ο πίνακας fact_feedback δεν είναι διαθέσιμος σε αυτή τη βάση."));
+    } else if (!fact.feedback.observed) {
+      fbBox.appendChild(el("div", "muted-note", "Δεν υπάρχουν καταγεγραμμένες παρατηρήσεις feedback για αυτή τη μνήμη."));
+    } else {
+      const fb = fact.feedback;
+      const fbKv = el("div", "kv-grid");
+      for (const [k, v] of [
+        ["helpful_count", String(fb.helpful_count ?? 0)],
+        ["irrelevant_count", String(fb.irrelevant_count ?? 0)],
+        ["last_feedback_kind", fb.last_feedback_kind || "—"],
+        ["last_feedback_at", fb.last_feedback_at ? formatDateSec(fb.last_feedback_at) : "—"],
+      ]) {
+        const item = el("div", "kv-item");
+        item.appendChild(el("div", "kv-label", k));
+        item.appendChild(el("div", "kv-val mono", v));
+        fbKv.appendChild(item);
+      }
+      fbBox.appendChild(fbKv);
+      if (fb.helpful_count === 0 && fb.irrelevant_count === 0) {
+        fbBox.appendChild(el("div", "muted-note", "Καταγεγραμμένη παρατήρηση με μηδενικά helpful/irrelevant counts (π.χ. outdated)."));
+      }
+      fbBox.appendChild(el("div", "muted-note", "Το feedback αποτελεί σήμα σχετικότητας και δεν χαρακτηρίζει τη μνήμη ως εσφαλμένη."));
+    }
+    pane.appendChild(fbBox);
+
     const facts = (state.snapshot && state.snapshot.facts) || [];
     const byId = currentFactMap();
     const predecessors = facts.filter((x) => x.superseded_by === fact.id);
-    if (fact.superseded_by || predecessors.length) {
+    const supIds = Array.isArray(fact.superseded_by_ids) ? fact.superseded_by_ids.filter((id) => id && byId.has(id) && id !== fact.superseded_by) : [];
+    const mergedFrom = Array.isArray(fact.merged_from) ? fact.merged_from.filter((id) => id && byId.has(id)) : [];
+    if (fact.superseded_by || predecessors.length || supIds.length || mergedFrom.length) {
       const lineageBox = el("div", "sub-list");
-      lineageBox.appendChild(el("h3", null, "Γενεαλογία Αντικατάστασης (Εξουσιοδοτημένη)"));
+      lineageBox.appendChild(el("h3", null, "Γενεαλογία Αντικατάστασης & Συγχώνευσης (Εξουσιοδοτημένη)"));
       if (fact.superseded_by && byId.has(fact.superseded_by)) {
         const nextFact = byId.get(fact.superseded_by);
         const btn = el("button", "link-btn", "Αντικαταστάθηκε από: rev " + nextFact.revision + " • " + nextFact.content.slice(0, 80));
         btn.type = "button";
         btn.addEventListener("click", () => jumpToFact(nextFact.id));
+        lineageBox.appendChild(btn);
+      }
+      for (const sid of supIds) {
+        const sf = byId.get(sid);
+        const btn = el("button", "link-btn", "Split/superseded_by_ids: rev " + sf.revision + " • " + sf.content.slice(0, 80));
+        btn.type = "button";
+        btn.addEventListener("click", () => jumpToFact(sf.id));
+        lineageBox.appendChild(btn);
+      }
+      for (const mid of mergedFrom) {
+        const mf = byId.get(mid);
+        const btn = el("button", "link-btn", "Συγχωνεύτηκε από (merged_from): rev " + mf.revision + " • " + mf.content.slice(0, 80));
+        btn.type = "button";
+        btn.addEventListener("click", () => jumpToFact(mf.id));
         lineageBox.appendChild(btn);
       }
       for (const prev of predecessors) {
@@ -1981,6 +2384,18 @@
       if (fact.applicable_channel) {
         top.appendChild(el("span", "badge badge-info", fact.applicable_channel));
       }
+      if (fact.expiring_soon) {
+        top.appendChild(el("span", "badge badge-warn", "λήγει ≤7ημ"));
+      }
+      if (fact.timestamp_invalid) {
+        top.appendChild(el("span", "badge badge-error", "invalid ts"));
+      }
+      if (fact.feedback && fact.feedback.observed) {
+        const fbLabel = (fact.feedback.helpful_count > 0 || fact.feedback.irrelevant_count > 0)
+          ? `+${fact.feedback.helpful_count}/-${fact.feedback.irrelevant_count}`
+          : (fact.feedback.last_feedback_kind || "fb:0");
+        top.appendChild(el("span", "pill mono", fbLabel));
+      }
       if (fact.entity) {
         top.appendChild(el("span", "pill", fact.entity));
       }
@@ -2025,7 +2440,8 @@
     const activeById = new Map(activeFacts.map((item) => [item.id, item]));
     const factById = new Map(snap.facts.map((item) => [item.id, item]));
 
-    const combinedRels = f.showHistorical
+    const gStatus = f.status || (f.showHistorical ? "all" : "current");
+    const combinedRels = (gStatus !== "current" || f.showHistorical)
       ? [
         ...(snap.relations || []).map((r) => ({ ...r, _isHistoricalEdge: false })),
         ...(snap.historical_relations || []).map((r) => ({ ...r, _isHistoricalEdge: true })),
@@ -2040,6 +2456,16 @@
 
     const baseEdges = combinedRels.filter((edge) => {
       const isHist = Boolean(edge._isHistoricalEdge) || (edge.effective_status && edge.effective_status !== "active");
+      const edgeTState = edge.temporal_state || edge.effective_status || edge.status || "active";
+      if (gStatus === "current" && isHist) {
+        return false;
+      }
+      if (gStatus === "historical" && !isHist) {
+        return false;
+      }
+      if (!["current", "all", "historical"].includes(gStatus) && edgeTState !== gStatus) {
+        return false;
+      }
       if (!isHist && !activeById.has(edge.source_fact_id)) {
         return false;
       }
@@ -2316,14 +2742,20 @@
         pane.appendChild(el("div", "detail-content-box", `${edge.subject_name} —${edge.predicate}→ ${edge.object_name}`));
 
         const kv = el("div", "kv-grid");
+        const edgeUntilLabel = edge.valid_until_state === "invalid"
+          ? `Μη έγκυρη (${String(edge.valid_until || "")})`
+          : (edge.valid_until ? formatDate(edge.valid_until) : "Χωρίς λήξη (όχι μόνιμη)");
         for (const [k, v] of [
-          ["Υποκείμενο", edge.subject_name],
-          ["Αντικείμενο", edge.object_name],
+          ["Κατεύθυνση", `${edge.subject_name} → ${edge.object_name}`],
           ["Πολικότητα", edge.polarity],
-          ["Κατάσταση", edge.effective_status || edge.status || "active"],
+          ["Χρονική κατάσταση", edge.temporal_state || edge.effective_status || edge.status || "active"],
+          ["Ακατέργαστο status", edge.status || "active"],
           ["Κανάλι Scope", edge.applicable_channel || "channel-neutral"],
-          ["Ισχύς ακμής από", formatDate(edge.valid_from)],
-          ["Ισχύς ακμής έως", edge.valid_until ? formatDate(edge.valid_until) : "Αόριστο"],
+          ["Προέλευση πηγής", `${edge.source_origin_channel || "—"} / ${edge.source_provenance || "—"}`],
+          ["Επιβεβαίωση πηγής", edge.source_verification_state || "—"],
+          ["Κατάσταση πηγής", edge.source_effective_status || "—"],
+          ["Ισχύς ακμής από", edge.valid_from_valid === false ? `Μη έγκυρη (${String(edge.valid_from || "")})` : formatDate(edge.valid_from)],
+          ["Ισχύς ακμής έως", edgeUntilLabel],
         ]) {
           const item = el("div", "kv-item");
           item.appendChild(el("div", "kv-label", k));
@@ -2337,6 +2769,9 @@
         srcBox.appendChild(el("h3", null, "Εξουσιοδοτημένη Πηγή Μνήμης"));
         if (sourceFact) {
           srcBox.appendChild(el("div", "detail-content-box", sourceFact.content));
+          if (sourceFact.feedback && sourceFact.feedback.observed) {
+            srcBox.appendChild(el("div", "muted-note", `Feedback πηγής (σχετικότητα μόνο): helpful=${sourceFact.feedback.helpful_count}, irrelevant=${sourceFact.feedback.irrelevant_count}` + (sourceFact.feedback.last_feedback_kind ? `, kind=${sourceFact.feedback.last_feedback_kind}` : "")));
+          }
           const btn = el("button", "link-btn", `Άνοιγμα στις Μνήμες (${sourceFact.effective_status} • rev ${sourceFact.revision})`);
           btn.type = "button";
           btn.addEventListener("click", () => jumpToFact(sourceFact.id));
@@ -2850,6 +3285,12 @@
       if (f.trigger !== "all" && fu.trigger_kind !== f.trigger) {
         return false;
       }
+      if (f.category === "outcome_checkin" && !fu.is_outcome_checkin) {
+        return false;
+      }
+      if (f.category === "standard" && fu.is_outcome_checkin) {
+        return false;
+      }
       const chVal = (fu.applicable_channel || "").trim() || "channel-neutral";
       if (f.channel !== "all" && chVal !== f.channel) {
         return false;
@@ -2896,6 +3337,9 @@
     titleRow.appendChild(deliveryBadge(fu.latest_delivery_state));
     titleRow.appendChild(sourceBadge(fu.source_state));
     titleRow.appendChild(el("span", "pill", fu.trigger_kind));
+    if (fu.is_outcome_checkin) {
+      titleRow.appendChild(el("span", "badge badge-info", "outcome_checkin"));
+    }
     if (fu.budget_exhausted && fu.is_open) {
       titleRow.appendChild(el("span", "badge badge-warn", "budget 100%"));
     }
@@ -2979,6 +3423,10 @@
       ["Τελευταία επιβεβ. αποστολή", formatDateSec(fu.last_sent_at), false],
       ["Τελευταίο message_id", fu.last_sent_msg_id || "—", true],
       ["State Version / Lease Gen", `v${fu.state_version} / gen ${fu.lease_generation}`, true],
+      ["Κατηγορία", fu.category || "—", true],
+      ["Λόγος προγραμματισμού", fu.scheduling_reason || "—", true],
+      ["Λόγος αναμονής / Hold", fu.hold_reason || "—", true],
+      ["Λόγος λήξης", fu.expiry_reason || "—", true],
       ["Λόγος κλεισίματος", fu.close_reason || "—", false],
       ["Δημιουργήθηκε", formatDate(fu.created_at), false],
       ["Ενημερώθηκε", formatDate(fu.updated_at), false],
@@ -3232,7 +3680,7 @@
         btn.appendChild(top);
         btn.appendChild(el("div", "upcoming-item-title", act.title_redacted ? "[Πηγή μη εξουσιοδοτημένη]" : (act.title || act.followup_id)));
         const meta = el("div", "upcoming-item-meta");
-        meta.appendChild(el("span", null, act.trigger_kind));
+        meta.appendChild(el("span", null, act.is_outcome_checkin ? "outcome_checkin" : act.trigger_kind));
         meta.appendChild(el("span", null, `budget ${act.sends_count}/${act.max_sends}`));
         meta.appendChild(el("span", null, act.delivery_channel));
         btn.appendChild(meta);
@@ -3279,6 +3727,9 @@
       top.appendChild(deliveryBadge(fu.latest_delivery_state));
       if (fu.applicable_channel) {
         top.appendChild(el("span", "badge badge-info", fu.applicable_channel));
+      }
+      if (fu.is_outcome_checkin) {
+        top.appendChild(el("span", "pill mono", "outcome_checkin"));
       }
       if (!fu.source_authorized) {
         top.appendChild(el("span", "badge badge-error", "redacted"));
@@ -3738,13 +4189,15 @@
     const relHost = dom["diag-rel-host"];
     const relQualityHost = dom["diag-rel-quality-host"];
     const relStatusHost = dom["diag-rel-status-host"];
+    const fbHost = dom["diag-feedback-host"];
     const brCandHost = dom["diag-bridge-candidates"];
     const brHoldHost = dom["diag-bridge-holds"];
     const brRecHost = dom["diag-bridge-reconcile"];
     const brDlvHost = dom["diag-bridge-delivery"];
+    const brCheckinsHost = dom["diag-bridge-checkins"];
     const brHealthHost = dom["diag-bridge-health"];
 
-    for (const h of [curatorHost, relHost, relQualityHost, relStatusHost, brCandHost, brHoldHost, brRecHost, brDlvHost, brHealthHost]) {
+    for (const h of [curatorHost, relHost, relQualityHost, relStatusHost, fbHost, brCandHost, brHoldHost, brRecHost, brDlvHost, brCheckinsHost, brHealthHost]) {
       clearNode(h);
     }
     if (!snap) {
@@ -3880,11 +4333,33 @@
       renderKvChips(relStatusHost, relStEntries.map(([k, v]) => [k === "forgotten" ? "forgotten (πλήθος μόνο)" : k, v, false]));
     }
 
+    // Memory Feedback summary (distinguishes unavailable vs no_observations vs observed incl. zero counts)
+    const fbs = snap.feedback_summary;
+    if (!fbs || fbs.status === "unavailable") {
+      fbHost.appendChild(el("div", "empty-state", (fbs && fbs.note) || "Ο πίνακας fact_feedback δεν είναι διαθέσιμος σε αυτή τη βάση."));
+    } else if (fbs.status === "no_observations") {
+      fbHost.appendChild(el("div", "empty-state", "Ο πίνακας fact_feedback υπάρχει, αλλά δεν υπάρχουν ακόμα παρατηρήσεις για τις εξουσιοδοτημένες μνήμες (0 παρατηρήσεις ≠ μη διαθέσιμο)."));
+      if (fbs.note) fbHost.appendChild(el("div", "muted-note", fbs.note));
+    } else {
+      const chips = [
+        ["facts_with_feedback", fbs.facts_with_feedback ?? 0, true],
+        ["facts_zero_counts", fbs.facts_zero_counts ?? 0, true],
+        ["total_helpful", fbs.total_helpful ?? 0, true],
+        ["total_irrelevant", fbs.total_irrelevant ?? 0, true],
+        ["last_feedback_at", fbs.last_feedback_at ? formatDateSec(fbs.last_feedback_at) : "—", false],
+      ];
+      for (const [k, v] of Object.entries(fbs.by_kind || {})) {
+        chips.push([`kind:${k}`, v, true]);
+      }
+      renderKvChips(fbHost, chips);
+      if (fbs.note) fbHost.appendChild(el("div", "muted-note", fbs.note));
+    }
+
     // Bridge Diagnostics
     const br = currentBridge();
     if (!br || br.status !== "ok") {
       const msg = bridgeReasonLabel(br ? br.reason : "bridge_db_missing");
-      for (const h of [brCandHost, brHoldHost, brRecHost, brDlvHost]) {
+      for (const h of [brCandHost, brHoldHost, brRecHost, brDlvHost, brCheckinsHost]) {
         h.appendChild(el("div", "empty-state", msg));
       }
       renderKvChips(brHealthHost, [
@@ -3998,6 +4473,53 @@
     dlvWrap.appendChild(rSec);
     brDlvHost.appendChild(dlvWrap);
 
+    // Outcome Check-ins & recorded decision reasons
+    const oc = br.outcome_checkin_summary || {};
+    const ocWrap = el("div", "rel-sections");
+    const ocMeta = [
+      ["outcome_checkin follow-ups", oc.followup_count ?? 0, true],
+      ["policy_recheck_hours", oc.policy_recheck_hours === null || oc.policy_recheck_hours === undefined ? "μη διαθέσιμο" : String(oc.policy_recheck_hours), true],
+    ];
+    for (const [k, v] of Object.entries(oc.delivery_states || {})) {
+      ocMeta.push([`delivery:${k}`, v, true]);
+    }
+    for (const [k, v] of Object.entries(oc.operational_buckets || {})) {
+      ocMeta.push([`bucket:${k}`, v, true]);
+    }
+    const ocSec = el("div", "sub-list");
+    ocSec.appendChild(el("h3", null, "Κατάσταση & Αποστολές outcome_checkin"));
+    renderKvChips(ocSec, ocMeta);
+    ocWrap.appendChild(ocSec);
+
+    if (oc.candidate_decisions === null || oc.candidate_decisions === undefined) {
+      ocWrap.appendChild(el("div", "muted-note", "Τηλεμετρία υποψηφίων outcome_checkin μη διαθέσιμη (απουσία έγκυρου Bridge config)."));
+    } else if (Object.keys(oc.candidate_decisions).length) {
+      const ocCandSec = el("div", "sub-list");
+      ocCandSec.appendChild(el("h3", null, "Αποφάσεις & Λόγοι Υποψηφίων (outcome_checkin)"));
+      const entries = [];
+      for (const [dec, rMap] of Object.entries(oc.candidate_reasons_by_decision || {})) {
+        for (const [rsn, cnt] of Object.entries(rMap || {})) {
+          entries.push([`${dec}: ${rsn}`, cnt, true]);
+        }
+      }
+      renderKvChips(ocCandSec, entries);
+      ocWrap.appendChild(ocCandSec);
+    }
+    if (cand.available && cand.reasons_by_decision && Object.keys(cand.reasons_by_decision).length) {
+      const allRSec = el("div", "sub-list");
+      allRSec.appendChild(el("h3", null, "Όλοι οι καταγεγραμμένοι λόγοι υποψηφίων ανά απόφαση"));
+      const entries = [];
+      for (const [dec, rMap] of Object.entries(cand.reasons_by_decision)) {
+        for (const [rsn, cnt] of Object.entries(rMap || {})) {
+          entries.push([`${dec}: ${rsn}`, cnt, true]);
+        }
+      }
+      renderKvChips(allRSec, entries);
+      ocWrap.appendChild(allRSec);
+    }
+    if (oc.note) ocWrap.appendChild(el("div", "muted-note", oc.note));
+    brCheckinsHost.appendChild(ocWrap);
+
     // Health & freshness
     const h = br.db_health || {};
     const healthEntries = [
@@ -4069,12 +4591,14 @@
     state.graphFilters.predicate = "all";
     state.graphFilters.channel = "all";
     state.graphFilters.hopMode = "all";
+    state.graphFilters.status = needsHistorical ? "all" : "current";
     state.graphFilters.showHistorical = needsHistorical;
     dom["graph-search"].value = "";
     dom["graph-polarity"].value = "all";
     dom["graph-predicate"].value = "all";
     dom["graph-channel"].value = "all";
     dom["graph-hop-mode"].value = "all";
+    dom["graph-status"].value = state.graphFilters.status;
     dom["graph-show-historical"].checked = needsHistorical;
     setActiveTab("graph");
   }
@@ -4633,7 +5157,7 @@
       renderBrowser();
     });
     for (const [id, key] of [
-      ["browser-status", "status"], ["browser-type", "type"], ["browser-entity", "entity"],
+      ["browser-status", "status"], ["browser-feedback", "feedback"], ["browser-type", "type"], ["browser-entity", "entity"],
       ["browser-domain", "domain"], ["browser-origin", "origin"], ["browser-channel", "channel"],
       ["browser-verification", "verification"], ["browser-sort", "sort"],
     ]) {
@@ -4645,11 +5169,12 @@
     }
     dom["browser-reset"].addEventListener("click", () => {
       state.browserFilters = {
-        search: "", status: "all", type: "all", entity: "all",
+        search: "", status: "all", feedback: "all", type: "all", entity: "all",
         domain: "all", origin: "all", channel: "all", verification: "all", sort: "updated_desc",
       };
       dom["browser-search"].value = "";
       dom["browser-status"].value = "all";
+      dom["browser-feedback"].value = "all";
       dom["browser-sort"].value = "updated_desc";
       state.browserPage = 1;
       renderBrowser();
@@ -4709,6 +5234,7 @@
     });
     for (const [id, key] of [
       ["bridge-status-filter", "status"], ["bridge-trigger-filter", "trigger"],
+      ["bridge-category-filter", "category"],
       ["bridge-channel-filter", "channel"],
       ["bridge-delivery-filter", "delivery"], ["bridge-source-filter", "source"],
     ]) {
@@ -4718,9 +5244,10 @@
       });
     }
     dom["bridge-reset"].addEventListener("click", () => {
-      state.bridgeFilters = { search: "", status: "all", trigger: "all", channel: "all", delivery: "all", source: "all" };
+      state.bridgeFilters = { search: "", status: "all", trigger: "all", category: "all", channel: "all", delivery: "all", source: "all" };
       dom["bridge-search"].value = "";
       dom["bridge-status-filter"].value = "all";
+      dom["bridge-category-filter"].value = "all";
       dom["bridge-delivery-filter"].value = "all";
       dom["bridge-source-filter"].value = "all";
       renderBridgeMonitor();
@@ -4773,8 +5300,16 @@
       state.graphFilters.hopMode = dom["graph-hop-mode"].value;
       renderGraph();
     });
+    dom["graph-status"].addEventListener("change", () => {
+      state.graphFilters.status = dom["graph-status"].value;
+      state.graphFilters.showHistorical = state.graphFilters.status !== "current";
+      dom["graph-show-historical"].checked = state.graphFilters.showHistorical;
+      renderGraph();
+    });
     dom["graph-show-historical"].addEventListener("change", () => {
       state.graphFilters.showHistorical = dom["graph-show-historical"].checked;
+      state.graphFilters.status = state.graphFilters.showHistorical ? "all" : "current";
+      dom["graph-status"].value = state.graphFilters.status;
       renderGraph();
     });
     dom["graph-show-isolated"].addEventListener("change", () => {

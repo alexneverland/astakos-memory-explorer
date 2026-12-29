@@ -2,6 +2,23 @@
 
 ## [Unreleased]
 
+### Added (Phase 3.5 — Explorer Improvements)
+- **Memory Feedback (`server.py`, `static/index.html`, `static/app.js`)**:
+  - Optional read-only `fact_feedback` reader joined against authorized visible `facts` and `profile_id`; strictly omits `last_feedback_by` and excludes forgotten, revoked, foreign-owner, session, and unverified-channel rows.
+  - Distinguishes `unavailable` (missing table), `no_observations` (empty table), and `observed` (including zero-count `outdated` rows), with Browser filters/sorts, per-fact detail section, and Diagnostics summary card.
+- **Temporal Validity & Lineage (`server.py`, `static/index.html`, `static/app.js`)**:
+  - Added `_temporal_meta()`, `temporal_summary` (≤7d expiring, future-valid, invalid-timestamp, unset-`valid_until`, active-with-expiry counts), `Europe/Athens` DST formatting, and `observed_at` / `superseded_by_ids` / `merged_from` filtered to visible authorized facts.
+  - Never infers permanent validity from missing, empty, or invalid timestamps; exposes count-only `revoked` KPI/chart bar without content or channel distribution.
+- **Knowledge Graph Quality (`server.py`, `static/index.html`, `static/app.js`)**:
+  - Added `#graph-status` filter (`current`, `all`, `historical`, `expired`, `future`, `superseded`, `archived`, `invalid_timestamp`) synced with `#graph-show-historical` and `openObservedTraceInGraph()`.
+  - Enriched edge payloads and inspector with temporal state, directionality, polarity, source provenance/verification/status, and relevance-only source feedback note.
+- **Bridge `outcome_checkin` & Recorded Reasons (`bridge_reader.py`, `static/index.html`, `static/app.js`)**:
+  - Added `FACT_REVOKED`, `STRUCTURED_STATUS_COMPLETED`, `STRUCTURED_STATUS_CANCELLED` to `RECONCILIATION_EVENTS` (mapping `STRUCTURED_STATUS_*` to `"completion"`), and `category`, `schedule_policy`, `outcome_checkin` to `SAFE_EVENT_DETAIL_SCALARS`.
+  - Added sanitized numeric `automatic_recheck_hours`, `reasons_by_decision` / `categories` in `candidate_diagnostics`, per-followup `category` / `is_outcome_checkin` / `scheduling_reason` / `hold_reason` / `expiry_reason` (never fabricated; `expiry_reason` event fallback scoped to expired/cancelled/pending-expiry rows), `outcome_checkin_summary` (returning `None` for candidate decisions when config is unavailable), and Bridge Monitor category filter/badges + Diagnostics card.
+- **Tests & CI**:
+  - Added `tests/test_phase35_explorer.py` covering feedback privacy/states, temporal/EU DST/lineage filtering, graph provenance, Bridge `outcome_checkin` diagnostics, stale `expiry_reason` guarding, CLI `--check` output, and DB SHA-256 read-only parity.
+  - Bumped CI `paired-memory` ref to `43a35b2a3437a46aed4e4dea29d1602645fa2d3d` (`v0.2.0-rc.13`).
+
 ## 1.0.0-rc.2 - 2026-12-23
 
 Paired with Astakos Memory `v0.2.0-rc.4` (`9cdec5571318fb4c29b56128d414129d36699977`) and Astakos Follow-up Bridge `v0.1.0-rc.2`.
