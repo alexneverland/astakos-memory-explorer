@@ -83,6 +83,14 @@
         <div id="overview-bridge-body"></div>
       </article>
 
+      <article class="panel-card" id="overview-temporal-card">
+        <div class="card-header">
+          <h2>Χρονική Εγκυρότητα Μνημών (≤7 ημέρες / Μελλοντικές)</h2>
+          <span class="muted-note">Europe/Athens · χωρίς υπόθεση μόνιμης εγκυρότητας</span>
+        </div>
+        <div id="overview-temporal-body"></div>
+      </article>
+
       <div class="charts-grid">
         <article class="panel-card">
           <div class="card-header">
@@ -306,12 +314,27 @@
             <select id="browser-status">
               <option value="all">Όλες οι ορατές</option>
               <option value="current_only">Μόνο τρέχουσες (active)</option>
+              <option value="expiring_soon">Λήγουν σύντομα (≤7 ημ.)</option>
               <option value="historical_only">Ιστορικές / Ληγμένες</option>
               <option value="active">active</option>
               <option value="expired">expired</option>
               <option value="superseded">superseded</option>
               <option value="archived">archived</option>
               <option value="future">future</option>
+              <option value="invalid_timestamp">Μη έγκυρη χρονοσήμανση</option>
+            </select>
+          </label>
+          <label class="field-group">
+            <span>Ανατροφοδότηση</span>
+            <select id="browser-feedback">
+              <option value="all">Όλες</option>
+              <option value="with_feedback">Με παρατηρήσεις</option>
+              <option value="helpful">helpful</option>
+              <option value="irrelevant">irrelevant</option>
+              <option value="outdated">outdated</option>
+              <option value="zero_counts">Παρατήρηση με 0 counts</option>
+              <option value="no_observations">Χωρίς παρατήρηση</option>
+              <option value="unavailable">Μη διαθέσιμο</option>
             </select>
           </label>
           <label class="field-group">
@@ -343,6 +366,9 @@
             <select id="browser-sort">
               <option value="updated_desc">Πιο πρόσφατες</option>
               <option value="updated_asc">Παλαιότερες</option>
+              <option value="valid_until_asc">Πλησιέστερη λήξη</option>
+              <option value="helpful_desc">Περισσότερα helpful</option>
+              <option value="irrelevant_desc">Περισσότερα irrelevant</option>
               <option value="confidence_desc">Υψηλότερη βεβαιότητα</option>
               <option value="importance_desc">Υψηλότερη σπουδαιότητα</option>
               <option value="recall_desc">Περισσότερες ανακλήσεις</option>
@@ -399,6 +425,19 @@
               <option value="all">Όλος ο γράφος</option>
               <option value="1">Γειτονιά 1-hop επιλεγμένης</option>
               <option value="2">Διαδρομές 2-hop επιλεγμένης</option>
+            </select>
+          </label>
+          <label class="field-group">
+            <span>Χρονική Κατάσταση</span>
+            <select id="graph-status">
+              <option value="current">Τρέχουσες (active)</option>
+              <option value="all">Όλες (τρέχουσες &amp; ιστορικές)</option>
+              <option value="historical">Ιστορικές (μη ενεργές)</option>
+              <option value="expired">Ληγμένες (expired)</option>
+              <option value="future">Μελλοντικές (future)</option>
+              <option value="superseded">Αντικατεστημένες (superseded)</option>
+              <option value="archived">Αρχειοθετημένες (archived)</option>
+              <option value="invalid_timestamp">Μη έγκυρη χρονοσήμανση</option>
             </select>
           </label>
           <label class="toggle-chip">
@@ -533,6 +572,14 @@
             <label class="field-group">
               <span>Τύπος Trigger</span>
               <select id="bridge-trigger-filter"></select>
+            </label>
+            <label class="field-group">
+              <span>Κατηγορία</span>
+              <select id="bridge-category-filter">
+                <option value="all">Όλες οι κατηγορίες</option>
+                <option value="outcome_checkin">Outcome check-in</option>
+                <option value="standard">Τυπικά follow-ups</option>
+              </select>
             </label>
             <label class="field-group">
               <span>Κανάλι Scope</span>
@@ -706,6 +753,14 @@
           </div>
           <div id="diag-rel-status-host"></div>
         </article>
+
+        <article class="panel-card diag-full">
+          <div class="card-header">
+            <h2>Ανατροφοδότηση Μνημών (fact_feedback)</h2>
+            <span class="muted-note">Σήματα σχετικότητας · χωρίς last_feedback_by</span>
+          </div>
+          <div id="diag-feedback-host"></div>
+        </article>
       </div>
 
       <h2 class="section-heading">Astakos Follow-up Bridge — Διαγνωστικά &amp; Υγεία</h2>
@@ -740,6 +795,14 @@
             <span class="muted-note">Επιβεβαιωμένες ≠ απόπειρες ≠ αβέβαιες</span>
           </div>
           <div id="diag-bridge-delivery"></div>
+        </article>
+
+        <article class="panel-card diag-full">
+          <div class="card-header">
+            <h2>Outcome Check-ins &amp; Λόγοι Αποφάσεων (Bridge)</h2>
+            <span class="muted-note">Επιβεβαιωμένη ≠ απόπειρα ≠ αβέβαιη ≠ μη διαθέσιμη</span>
+          </div>
+          <div id="diag-bridge-checkins"></div>
         </article>
 
         <article class="panel-card diag-full">
