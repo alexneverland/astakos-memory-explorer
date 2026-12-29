@@ -2359,7 +2359,7 @@
     dom["browser-prev"].disabled = state.browserPage <= 1;
     dom["browser-next"].disabled = state.browserPage >= totalPages;
 
-    if (!state.selectedFactId || !state.snapshot.facts.some((f) => f.id === state.selectedFactId)) {
+    if (!state.selectedFactId || !list.some((f) => f.id === state.selectedFactId)) {
       state.selectedFactId = pageItems.length ? pageItems[0].id : (list.length ? list[0].id : null);
     }
 
