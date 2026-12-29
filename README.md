@@ -5,7 +5,7 @@
 
 ## Quick start (English)
 
-Astakos Memory Explorer is a local, read-only browser dashboard for [Astakos Memory](https://github.com/alexneverland/astakos-memory) and the optional [Follow-up Bridge](https://github.com/alexneverland/astakos-followup-bridge). The interface is currently Greek. This version targets Memory `v0.2.0-rc.13` (schema 3) and Bridge `v0.1.0-rc.7` (schema 6).
+Astakos Memory Explorer is a local, read-only browser dashboard for [Astakos Memory](https://github.com/alexneverland/astakos-memory) and the optional [Follow-up Bridge](https://github.com/alexneverland/astakos-followup-bridge). The interface is currently Greek. This release (`v1.0.0-rc.3`) targets Memory `v0.2.0-rc.13` (schema 3) and Bridge `v0.1.0-rc.7` (schema 6).
 
 Requires Python 3.11+ and an existing local Hermes installation with Astakos Memory and a verified desktop owner link. No npm, CDN, or additional Explorer packages are needed.
 

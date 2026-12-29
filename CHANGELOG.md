@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## 1.0.0-rc.3 - 2026-12-29
+
+Paired with Astakos Memory `v0.2.0-rc.13` (`43a35b2a3437a46aed4e4dea29d1602645fa2d3d`, schema 3) and Astakos Follow-up Bridge `v0.1.0-rc.7` (`f7e152c34c7d16db09989526e193fdc9c57e9bc6`, schema 6). Merged via PR #4 (`2f4cc5cf1332b58b1c41abe33ad2f6a16798421b`).
+
 ### Added (Phase 3.5 — Explorer Improvements)
 - **Memory Feedback (`server.py`, `static/index.html`, `static/app.js`)**:
   - Optional read-only `fact_feedback` reader joined against authorized visible `facts` and `profile_id`; strictly omits `last_feedback_by` and excludes forgotten, revoked, foreign-owner, session, and unverified-channel rows.
@@ -18,6 +22,15 @@
 - **Tests & CI**:
   - Added `tests/test_phase35_explorer.py` covering feedback privacy/states, temporal/EU DST/lineage filtering, graph provenance, Bridge `outcome_checkin` diagnostics, stale `expiry_reason` guarding, CLI `--check` output, and DB SHA-256 read-only parity.
   - Bumped CI `paired-memory` ref to `43a35b2a3437a46aed4e4dea29d1602645fa2d3d` (`v0.2.0-rc.13`).
+
+### Fixed
+- **Browser selection sync (`static/app.js`)**: When filtering excludes the currently selected fact (e.g., via `#browser-feedback` or `#browser-status`), `renderBrowser()` now selects the first matching row instead of keeping the excluded fact in `#browser-detail` (caught during real Chrome visual QA on PR #4, fixed in `4bfceac`).
+
+### Verification
+- `38/38` Python tests (Hermes Python `3.14.9` against Memory `v0.2.0-rc.13` and legacy Bridge `7874b55`) + `1/1` Node JS + `node --check`.
+- Real read-only compatibility check against live `AstakosStore` `v0.2.0-rc.13` and `BridgeStore` `v0.1.0-rc.7` passed with unchanged DB SHA-256 hashes and zero secret/owner-ID leaks.
+- Real headless Chrome visual QA (CDP screenshots across Overview, Browser, Graph, Bridge Monitor, Diagnostics, and Synthetic Demo) passed with `0` console/page errors and `0` horizontal overflow (only expected `/favicon.ico` 404).
+- GitHub CI (`explorer (3.11)`, `explorer (3.12)`) green and Codex Code Review clean on PR #4 (`4bfceac`).
 
 ## 1.0.0-rc.2 - 2026-12-23
 
