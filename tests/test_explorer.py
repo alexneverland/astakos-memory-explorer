@@ -868,7 +868,7 @@ class BridgeMonitorTests(unittest.TestCase):
             "RECIPIENT_PHONE_SENTINEL", "RESERVATION_TOKEN_SENTINEL", "GRANT_SECRET_SENTINEL",
             "NONCE_SECRET_SENTINEL", "CRON_PROMPT_SENTINEL", "RAW_EXEC_TRACEBACK_SENTINEL",
             "SECRET_EXTRA_KEY", "sk-proj-1234567890abcdefghijklmnop", "telegram:123456",
-            "_scope_id", "_live_policy_hash", "_auto_signature",
+            "_scope_id", "_live_policy_hash", "_auto_signature", "_authoritative_auto_signature",
         ):
             self.assertNotIn(sentinel, serialized, f"Leaked sentinel: {sentinel}")
 
@@ -933,17 +933,52 @@ class BridgeMonitorTests(unittest.TestCase):
         self.assertEqual(op2["pilot_remaining_dms"], 0)
 
     def test_authoritative_rc8_and_rc9_live_policy(self):
-        versions = ("rc8", "rc9", "rc10") if os.getenv("ASTAKOS_BRIDGE_RC10_SRC") else ("rc8", "rc9")
+        versions = ["rc8", "rc9"]
+        if os.getenv("ASTAKOS_BRIDGE_RC10_SRC"):
+            versions.append("rc10")
+        if os.getenv("ASTAKOS_BRIDGE_RC11_SRC"):
+            versions.append("rc11")
         for version in versions:
             self._install_bridge(version)
-            for checkins in (False,) if version == "rc8" else (False, True):
-                with self.subTest(version=version, checkins=checkins):
-                    self._write_permit("continuous", date_format="iso",
-                                       automatic_post_event_outcome_checkin=checkins)
-                    mode = server.home_snapshot(self.home)["bridge"]["operational_mode"]
-                    self.assertEqual((mode["mode"], mode["consent_status"]), ("live", "valid"))
-                    self.assertTrue(mode["continuous"])
-                    self.assertIs(mode["automatic_post_event_outcome_checkin"], checkins)
+            post_opts = (False,) if version == "rc8" else (False, True)
+            adapt_opts = (False, True) if version == "rc11" else (False,)
+            for checkins in post_opts:
+                for adaptive in adapt_opts:
+                    with self.subTest(version=version, checkins=checkins, adaptive=adaptive):
+                        settings_kw = {"date_format": "iso", "automatic_post_event_outcome_checkin": checkins}
+                        if version == "rc11":
+                            settings_kw["automatic_adaptive_outcome_checkin"] = adaptive
+                        self._write_permit("continuous", **settings_kw)
+                        # Also write matching authoritative M5 automatic policy grant
+                        comp = self._companion(**settings_kw)
+                        auth_sig = bridge_reader._bridge_authoritative_auto_signature(type(comp), comp)
+                        self.assertTrue(auth_sig)
+                        cfg = bridge_reader.read_bridge_config(self.home, self.ctx.profile_id, self.ctx.user_id)
+                        self.assertEqual(cfg["_auto_signature"], auth_sig)
+                        with closing(sqlite3.connect(self.bridge_db)) as conn, conn:
+                            conn.execute(
+                                "INSERT OR REPLACE INTO kv VALUES (?, ?)",
+                                (cfg["_policy_kv_key"], json.dumps({"epoch": 9, "level": 3, "signature": auth_sig})),
+                            )
+                        snap = server.home_snapshot(self.home)
+                        mode = snap["bridge"]["operational_mode"]
+                        cand = snap["bridge"]["candidate_diagnostics"]
+                        self.assertEqual((mode["mode"], mode["consent_status"]), ("live", "valid"))
+                        self.assertTrue(mode["continuous"])
+                        self.assertIs(mode["automatic_post_event_outcome_checkin"], checkins)
+                        self.assertIs(mode["automatic_adaptive_outcome_checkin"], adaptive)
+                        self.assertEqual((mode["automatic_status"], mode["automatic_level"]), ("enabled", 3))
+                        self.assertEqual((cand["automatic_status"], cand["automatic_level"]), ("enabled", 3))
+                        self.assertNotIn("_authoritative_auto_signature", mode)
+
+                        # Flipping an opt-in without renewing M5 grant must show automatic_status=disabled
+                        if version == "rc11" and not adaptive:
+                            self._bridge_settings(automatic_adaptive_outcome_checkin=True)
+                            snap_stale = server.home_snapshot(self.home)
+                            self.assertEqual(snap_stale["bridge"]["operational_mode"]["automatic_status"], "disabled")
+                            self.assertEqual(snap_stale["bridge"]["operational_mode"]["automatic_level"], 0)
+                            self.assertEqual(snap_stale["bridge"]["operational_mode"]["consent_status"], "invalid")
+                            self._bridge_settings(automatic_adaptive_outcome_checkin=False)
 
     def test_live_policy_mismatch_is_invalid_and_off_is_actual_shadow(self):
         self._write_permit("continuous", automatic_post_event_outcome_checkin=False)
@@ -959,13 +994,33 @@ class BridgeMonitorTests(unittest.TestCase):
     def test_missing_and_future_policy_contract_return_unknown(self):
         manifest = self.home / "plugins" / bridge_reader.BRIDGE_PLUGIN_ID / "plugin.yaml"
         manifest.write_text('name: astakos-followup-bridge\nversion: "0.1.0-rc.99"\n', encoding="utf-8")
-        mode = server.home_snapshot(self.home)["bridge"]["operational_mode"]
+        snap_unsupported = server.home_snapshot(self.home)
+        mode = snap_unsupported["bridge"]["operational_mode"]
         self.assertEqual((mode["mode"], mode["available"], mode["reason"]),
                          ("unknown", False, "bridge_policy_unsupported"))
+        self.assertEqual((mode["automatic_status"], mode["automatic_level"]), ("unknown", 0))
+        self.assertEqual((snap_unsupported["bridge"]["candidate_diagnostics"]["automatic_status"],
+                          snap_unsupported["bridge"]["candidate_diagnostics"]["automatic_level"]), ("unknown", 0))
         manifest.unlink()
         mode = server.home_snapshot(self.home)["bridge"]["operational_mode"]
         self.assertEqual((mode["mode"], mode["available"], mode["reason"]),
                          ("unknown", False, "bridge_policy_unavailable"))
+
+    def test_authoritative_bridge_import_writes_no_bytecode(self):
+        plugin_root = self.home / "plugins" / bridge_reader.BRIDGE_PLUGIN_ID
+        for cache_dir in list(plugin_root.rglob("__pycache__")):
+            shutil.rmtree(cache_dir, ignore_errors=True)
+        for mod_name in [m for m in list(sys.modules) if m.startswith("_explorer_bridge_")]:
+            sys.modules.pop(mod_name, None)
+        prev_bytecode = sys.dont_write_bytecode
+        sys.dont_write_bytecode = False
+        try:
+            snap = server.home_snapshot(self.home)
+            self.assertEqual(snap["bridge"]["operational_mode"]["automatic_status"], "enabled")
+            self.assertEqual(list(plugin_root.rglob("*.pyc")), [])
+            self.assertEqual(list(plugin_root.rglob("__pycache__")), [])
+        finally:
+            sys.dont_write_bytecode = prev_bytecode
 
     def test_static_assets_have_no_unsafe_dom_or_inline_handlers(self):
         static_dir = ROOT / "static"
