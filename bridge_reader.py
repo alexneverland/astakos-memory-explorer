@@ -373,8 +373,27 @@ def _parse_yaml_readonly(path: Path) -> dict[str, Any] | None:
         return None
 
 
-_SUPPORTED_BRIDGE_POLICY = {"0.1.0-rc.8", "0.1.0-rc.9", "0.1.0-rc.10"}
+_SUPPORTED_BRIDGE_POLICY = {"0.1.0-rc.8", "0.1.0-rc.9", "0.1.0-rc.10", "0.1.0-rc.11"}
 _BRIDGE_IMPORT_LOCK = Lock()
+
+
+def _bridge_authoritative_auto_signature(cls, bridge) -> Optional[str]:
+    """Read the authoritative M5 automatic policy signature from the loaded Bridge package."""
+    pkg_name = cls.__module__.rsplit(".", 1)[0]
+    cand_mod = sys.modules.get(pkg_name + ".candidates")
+    if cand_mod is None:
+        try:
+            cand_mod = importlib.import_module(".candidates", pkg_name)
+        except Exception:
+            return None
+    sig_fn = getattr(cand_mod, "_signature", None)
+    if not callable(sig_fn):
+        return None
+    try:
+        sig = sig_fn(bridge)
+        return sig if isinstance(sig, str) and sig else None
+    except Exception:
+        return None
 
 
 def _bridge_companion(home: Path):
@@ -451,6 +470,8 @@ def _bridge_live_status(conn, home, read_setting, profile_id, owner, channel):
             "policy_hash_matched": matched if row is not None else None,
             "consent_status": consent,
             "automatic_post_event_outcome_checkin": getattr(bridge, "automatic_post_event_outcome_checkin", False),
+            "automatic_adaptive_outcome_checkin": getattr(bridge, "automatic_adaptive_outcome_checkin", False),
+            "_authoritative_auto_signature": _bridge_authoritative_auto_signature(cls, bridge),
         }
     except Exception:
         return {"available": False, "mode": "unknown", "reason": "bridge_policy_unavailable"}
@@ -492,6 +513,8 @@ def read_bridge_config(home: Path, profile_id: str, owner_user_id: str) -> dict[
     create = read_setting("automatic_creation", False) is True
     enroll = read_setting("automatic_enrollment", False) is True
     include_unscoped = read_setting("automatic_include_unscoped", False) is True
+    post_event_checkin = read_setting("automatic_post_event_outcome_checkin", False) is True
+    adaptive_checkin = read_setting("automatic_adaptive_outcome_checkin", False) is True
     raw_hours = read_setting("automatic_recheck_hours", {})
     recheck_hours = dict(raw_hours) if isinstance(raw_hours, dict) else {}
     safe_recheck_hours = {
@@ -547,7 +570,22 @@ def read_bridge_config(home: Path, profile_id: str, owner_user_id: str) -> dict[
         sig_fields.append(cutoff)
     if (tz_name, quiet_start, quiet_end) != ("Europe/Athens", 23, 8):
         sig_fields.append({"gate": [tz_name, quiet_start, quiet_end]})
+    if post_event_checkin:
+        sig_fields.append("post-event-outcome-checkin-v1")
+    if adaptive_checkin:
+        sig_fields.append("adaptive-outcome-checkin-v1")
     auto_signature = _fingerprint(sig_fields)
+    if enabled:
+        cls, _ = _bridge_companion(home)
+        if cls is not None:
+            try:
+                bridge_obj = cls.load(home, read_setting)
+                if (bridge_obj.profile_id, bridge_obj.owner, bridge_obj.channel) == (profile_id, owner, channel):
+                    auth_sig = _bridge_authoritative_auto_signature(cls, bridge_obj)
+                    if auth_sig is not None:
+                        auto_signature = auth_sig
+            except Exception:
+                pass
 
     review_kv_key = "m4_review:" + hashlib.sha256(_canonical_json([profile_id, owner, channel]).encode()).hexdigest()
     policy_kv_key = "m5_policy:" + scope_id
@@ -1602,19 +1640,25 @@ def bridge_snapshot(
                 })
 
             # Read kv entries strictly server-side; NEVER expose raw tokens, nonces, or hashes.
+            live_status = dict(cfg["_live_status"](conn))
+            auth_auto_sig = live_status.pop("_authoritative_auto_signature", None)
+            effective_auto_sig = auth_auto_sig or auto_sig
+            policy_unsupported = live_status.get("reason") == "bridge_policy_unsupported"
             m5_raw = conn.execute("SELECT v FROM kv WHERE k = ?", (cfg["_policy_kv_key"],)).fetchone()
             m5_state = _safe_json_obj(m5_raw["v"]) if m5_raw else None
             m5_active_grant = bool(
-                m5_state
+                not policy_unsupported
+                and m5_state
                 and cfg["channel"] == "telegram"
                 and not m5_state.get("restore_hold")
-                and m5_state.get("signature") == auto_sig
+                and m5_state.get("signature") == effective_auto_sig
                 and 0 < int(m5_state.get("level") or 0) <= int(cfg["automatic_ceiling"])
             )
             auto_status = (
-                "unavailable" if m5_state is None
-                else ("restore_hold" if m5_state.get("restore_hold")
-                      else ("enabled" if m5_active_grant else "disabled"))
+                "unknown" if policy_unsupported
+                else ("unavailable" if m5_state is None
+                      else ("restore_hold" if m5_state.get("restore_hold")
+                            else ("enabled" if m5_active_grant else "disabled")))
             )
 
             candidate_diag = {
@@ -1636,7 +1680,7 @@ def bridge_snapshot(
             }
 
             operational_mode = {
-                **cfg["_live_status"](conn),
+                **live_status,
                 "plugin_enabled": cfg["plugin_enabled"],
                 "channel": cfg["channel"],
                 "language": cfg["language"],

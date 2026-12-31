@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## 1.0.0-rc.5 - 2026-12-31
+
+- Add Bridge `0.1.0-rc.11` to `_SUPPORTED_BRIDGE_POLICY` in `bridge_reader.py` so Bridge Monitor and Diagnostics evaluate live continuous consent and `automatic_adaptive_outcome_checkin` using the installed Bridge policy while preserving the `unknown` (`bridge_policy_unsupported`) fallback for unsupported versions.
+- Fix `automatic_status` / `automatic_level` reporting by evaluating the authoritative M5 automatic policy signature from the loaded Bridge package (`candidates._signature()`), with matching `post-event-outcome-checkin-v1` and `adaptive-outcome-checkin-v1` fallback fields and fail-closed `unknown` status when the Bridge policy is unsupported.
+- Pair with Astakos Memory `v0.2.0-rc.23` and Astakos Follow-up Bridge `v0.1.0-rc.11` (read-only; no token or hash exposure).
+
 ## 1.0.0-rc.4 - 2026-12-31
 
 - Bridge Monitor and Diagnostics evaluate live consent using the installed self-contained Bridge rc.8, rc.9 or rc.10 policy. Post-event check-ins, date format, invalid or exhausted consent and shadow mode follow that policy.
