@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## 1.0.0-rc.4 - 2026-12-31
+
+- Bridge Monitor and Diagnostics evaluate live consent using the installed self-contained Bridge rc.8, rc.9 or rc.10 policy. Post-event check-ins, date format, invalid or exhausted consent and shadow mode follow that policy.
+- Report unknown status if the installed policy is unsupported, disabled or unavailable. The Explorer remains read-only and does not expose tokens or grants.
+- Pair with Memory v0.2.0-rc.21 and Bridge v0.1.0-rc.10.
+- [Explorer PR #6](https://github.com/alexneverland/astakos-memory-explorer/pull/6) passed GitHub CI and Codex review. Local verification passed 41 Python tests and one Node test. Chrome verified both panels using synthetic profiles.
+
 ## 1.0.0-rc.3 - 2026-12-29
 
 Paired with Astakos Memory `v0.2.0-rc.13` (`43a35b2a3437a46aed4e4dea29d1602645fa2d3d`, schema 3) and Astakos Follow-up Bridge `v0.1.0-rc.7` (`f7e152c34c7d16db09989526e193fdc9c57e9bc6`, schema 6). Merged via PR #4 (`2f4cc5cf1332b58b1c41abe33ad2f6a16798421b`).

@@ -5,7 +5,7 @@
 
 ## Quick start (English)
 
-Astakos Memory Explorer is a local, read-only browser dashboard for [Astakos Memory](https://github.com/alexneverland/astakos-memory) and the optional [Follow-up Bridge](https://github.com/alexneverland/astakos-followup-bridge). The interface is currently Greek. This release (`v1.0.0-rc.3`) targets Memory `v0.2.0-rc.13` (schema 3) and Bridge `v0.1.0-rc.7` (schema 6).
+Astakos Memory Explorer is a local, read-only browser dashboard for [Astakos Memory](https://github.com/alexneverland/astakos-memory) and the optional [Follow-up Bridge](https://github.com/alexneverland/astakos-followup-bridge). The interface is currently Greek. This release (`v1.0.0-rc.4`) targets Memory `v0.2.0-rc.21` (schema 3) and Bridge `v0.1.0-rc.10` (schema 6).
 
 Requires Python 3.11+ and an existing local Hermes installation with Astakos Memory and a verified desktop owner link. No npm, CDN, or additional Explorer packages are needed.
 
@@ -14,7 +14,7 @@ Requires Python 3.11+ and an existing local Hermes installation with Astakos Mem
 
 On Windows, launch.bat is an equivalent launcher. For a non-default Hermes home, pass --home PATH. The server binds to loopback only; do not expose it on the network. It never writes Memory/Bridge data. Stop it with Ctrl+C.
 
-For tests, set ASTAKOS_MEMORY_REPO to the matching Memory checkout, ASTAKOS_BRIDGE_RC8_SRC to the Bridge rc.8 checkout, and ASTAKOS_BRIDGE_RC9_SRC to the Bridge rc.9 checkout. Run using the compatible Memory/Hermes Python environment:
+For tests, set ASTAKOS_MEMORY_REPO to the matching Memory checkout, and ASTAKOS_BRIDGE_RC8_SRC, ASTAKOS_BRIDGE_RC9_SRC and ASTAKOS_BRIDGE_RC10_SRC to the corresponding Bridge checkouts. Run using the compatible Memory/Hermes Python environment:
 
     python -m unittest discover -s tests -p "test_*.py" -v
 
