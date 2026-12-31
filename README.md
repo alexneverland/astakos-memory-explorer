@@ -14,11 +14,13 @@ Requires Python 3.11+ and an existing local Hermes installation with Astakos Mem
 
 On Windows, launch.bat is an equivalent launcher. For a non-default Hermes home, pass --home PATH. The server binds to loopback only; do not expose it on the network. It never writes Memory/Bridge data. Stop it with Ctrl+C.
 
-For tests, clone the matching Memory source beside this repository, or set ASTAKOS_MEMORY_REPO to its path. Run using the compatible Memory/Hermes Python environment:
+For tests, set ASTAKOS_MEMORY_REPO to the matching Memory checkout, ASTAKOS_BRIDGE_RC8_SRC to the Bridge rc.8 checkout, and ASTAKOS_BRIDGE_RC9_SRC to the Bridge rc.9 checkout. Run using the compatible Memory/Hermes Python environment:
 
     python -m unittest discover -s tests -p "test_*.py" -v
 
 The recall trace inspector is optional; use the Memory CLI for authorization (disabled by default). Read the Memory rollback guide before downgrading. Zero-result and code-graph recalls are not traced; telemetry is not a measure of factual accuracy.
+
+Bridge Monitor and Diagnostics use the configured Bridge rc.8 or rc.9 policy implementation for live delivery status. Explorer loads that local policy without registering the plugin and reads only the scoped consent row from its read-only SQLite snapshot. An unsupported, disabled, or unavailable policy is shown as unknown. Bridge schema v6 data remains available independently. For non-default time zones, run Explorer with a Python environment that can load the same zone data as Hermes.
 
 License: MIT.
 

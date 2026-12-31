@@ -1,14 +1,17 @@
 """Astakos Follow-up Bridge — strictly read-only snapshot reader (schema v6)."""
 from __future__ import annotations
 
-from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone, tzinfo
 import hashlib
+import importlib
 import json
 from pathlib import Path
 import re
 import runpy
 import sqlite3
+import sys
+from threading import Lock
+from types import ModuleType
 import time
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -357,29 +360,6 @@ def _safe_json_list(raw: Any) -> list[Any]:
         return []
 
 
-# Matching dataclass definitions solely for read-only hash verification (no store instantiation).
-@dataclass(frozen=True)
-class AutomaticPolicy:
-    ceiling: int = 0
-    include_unscoped: bool = False
-    recheck_hours: dict[str, int] = field(default_factory=dict)
-    event_recheck_cutoff: str = DEFAULT_EVENT_RECHECK_CUTOFF
-
-
-@dataclass(frozen=True)
-class SendGatePolicy:
-    timezone: str = "Europe/Athens"
-    quiet_start_hour: int = 23
-    quiet_end_hour: int = 8
-    cooldown_minutes: int = 90
-    max_batch_size: int = 3
-    max_message_lines: int = 6
-    max_message_chars: int = 1200
-    respect_autonomous_cooldown: bool = True
-    autonomous_fail_mode: str = "degrade_local"
-    muted_categories: frozenset[str] = frozenset()
-
-
 def _parse_yaml_readonly(path: Path) -> dict[str, Any] | None:
     if not path.is_file():
         return None
@@ -391,6 +371,86 @@ def _parse_yaml_readonly(path: Path) -> dict[str, Any] | None:
         return loaded if isinstance(loaded, dict) else None
     except Exception:
         return None
+
+
+_SUPPORTED_BRIDGE_POLICY = {"0.1.0-rc.8", "0.1.0-rc.9"}
+_BRIDGE_IMPORT_LOCK = Lock()
+
+
+def _bridge_companion(home: Path):
+    """Use the installed Bridge policy code without registering or opening the plugin."""
+    root = home.resolve() / "plugins" / BRIDGE_PLUGIN_ID
+    manifest = root / "plugin.yaml"
+    if root.resolve() != root or manifest.resolve() != manifest:
+        return None, "bridge_policy_unavailable"
+    if not manifest.is_file():
+        return None, "bridge_policy_unavailable"
+    metadata = _parse_yaml_readonly(manifest) or {}
+    version = str(metadata.get("version") or "")
+    if metadata.get("name") != BRIDGE_PLUGIN_ID or version not in _SUPPORTED_BRIDGE_POLICY:
+        return None, "bridge_policy_unsupported"
+    name = "_explorer_bridge_" + _sha256_text(f"{root}:{version}")
+    with _BRIDGE_IMPORT_LOCK:
+        loaded = sys.modules.get(name + ".companion")
+        if loaded is not None:
+            return loaded.Companion, None
+        source = root / "companion.py"
+        if not source.is_file() or source.resolve() != source:
+            return None, "bridge_policy_unavailable"
+        package = ModuleType(name)
+        package.__path__ = [str(root)]
+        sys.modules[name] = package
+        bytecode = sys.dont_write_bytecode
+        sys.dont_write_bytecode = True
+        try:
+            return importlib.import_module(".companion", name).Companion, None
+        except Exception:
+            for entry in list(sys.modules):
+                if entry == name or entry.startswith(name + "."):
+                    sys.modules.pop(entry, None)
+            return None, "bridge_policy_unavailable"
+        finally:
+            sys.dont_write_bytecode = bytecode
+
+
+def _bridge_live_status(conn, home, read_setting, profile_id, owner, channel):
+    try:
+        cls, reason = _bridge_companion(home)
+        if cls is None:
+            return {"available": False, "mode": "unknown", "reason": reason}
+        bridge = cls.load(home, read_setting)
+        if (bridge.profile_id, bridge.owner, bridge.channel) != (profile_id, owner, channel):
+            return {"available": False, "mode": "unknown", "reason": "bridge_identity_mismatch"}
+        key = bridge._live_key()
+        row = conn.execute("SELECT v FROM kv WHERE k = ?", (key,)).fetchone()
+        value = row["v"] if row is not None else None
+
+        class ReadOnlyGrant:
+            def get_kv(self, requested):
+                return value if requested == key else None
+
+        status = bridge.live_status(ReadOnlyGrant())
+        matched = status["mode"] == "live" or status["pilot_exhausted"]
+        if not (bridge.live_delivery_enabled and bridge.cron_enabled and bridge.channel == "telegram"):
+            consent = "disabled"
+        elif not value or value == "off":
+            consent = "off"
+        elif status["pilot_exhausted"]:
+            consent = "exhausted"
+        else:
+            consent = "valid" if matched else "invalid"
+        return {
+            "available": True,
+            "mode": status["mode"],
+            "continuous": status["continuous"],
+            "pilot_remaining_dms": status["pilot_remaining_dms"],
+            "pilot_exhausted": status["pilot_exhausted"],
+            "policy_hash_matched": matched if row is not None else None,
+            "consent_status": consent,
+            "automatic_post_event_outcome_checkin": getattr(bridge, "automatic_post_event_outcome_checkin", False),
+        }
+    except Exception:
+        return {"available": False, "mode": "unknown", "reason": "bridge_policy_unavailable"}
 
 
 def read_bridge_config(home: Path, profile_id: str, owner_user_id: str) -> dict[str, Any]:
@@ -468,20 +528,6 @@ def read_bridge_config(home: Path, profile_id: str, owner_user_id: str) -> dict[
         }
 
     auto_ceiling = int(detect) + int(create) + int(enroll) if not ((create and not detect) or (enroll and not create)) else 0
-    auto_policy = AutomaticPolicy(
-        ceiling=auto_ceiling,
-        include_unscoped=include_unscoped,
-        recheck_hours=recheck_hours,
-        event_recheck_cutoff=cutoff,
-    )
-    gate_policy = SendGatePolicy(
-        timezone=tz_name,
-        quiet_start_hour=quiet_start,
-        quiet_end_hour=quiet_end,
-        cooldown_minutes=cooldown_min,
-        respect_autonomous_cooldown=False,
-    )
-
     warnings: list[str] = []
     mem_cfg_path = home / "astakos_memory" / "config.json"
     if not include_unscoped and mem_cfg_path.is_file():
@@ -493,23 +539,13 @@ def read_bridge_config(home: Path, profile_id: str, owner_user_id: str) -> dict[
             pass
 
     scope_id = _fingerprint([profile_id, owner, channel])
-    sig_fields: list[Any] = [recipient, auto_policy.ceiling, auto_policy.include_unscoped, auto_policy.recheck_hours]
-    if auto_policy.event_recheck_cutoff != DEFAULT_EVENT_RECHECK_CUTOFF:
-        sig_fields.append(auto_policy.event_recheck_cutoff)
-    if (gate_policy.timezone, gate_policy.quiet_start_hour, gate_policy.quiet_end_hour) != ("Europe/Athens", 23, 8):
-        sig_fields.append({"gate": [gate_policy.timezone, gate_policy.quiet_start_hour, gate_policy.quiet_end_hour]})
+    sig_fields: list[Any] = [recipient, auto_ceiling, include_unscoped, recheck_hours]
+    if cutoff != DEFAULT_EVENT_RECHECK_CUTOFF:
+        sig_fields.append(cutoff)
+    if (tz_name, quiet_start, quiet_end) != ("Europe/Athens", 23, 8):
+        sig_fields.append({"gate": [tz_name, quiet_start, quiet_end]})
     auto_signature = _fingerprint(sig_fields)
 
-    live_fields: tuple[Any, ...] = (recipient, language, gate_policy, auto_policy)
-    if continuous_ceiling:
-        live_fields += ("continuous-ceiling-v1",)
-    if show_details:
-        live_fields += ("notification-details-opt-in-v1",)
-    if show_questions:
-        live_fields += ("notification-questions-opt-in-v1",)
-    live_policy_hash = hashlib.sha256(repr(live_fields).encode()).hexdigest()
-
-    live_kv_key = "m6_live:" + hashlib.sha256(repr((profile_id, owner, channel)).encode()).hexdigest()
     review_kv_key = "m4_review:" + hashlib.sha256(_canonical_json([profile_id, owner, channel]).encode()).hexdigest()
     policy_kv_key = "m5_policy:" + scope_id
 
@@ -532,8 +568,10 @@ def read_bridge_config(home: Path, profile_id: str, owner_user_id: str) -> dict[
         # Internal lookup keys — MUST be stripped before returning JSON to the browser.
         "_scope_id": scope_id,
         "_auto_signature": auto_signature,
-        "_live_policy_hash": live_policy_hash,
-        "_live_kv_key": live_kv_key,
+        "_live_status": lambda conn: (
+            _bridge_live_status(conn, home, read_setting, profile_id, owner, channel)
+            if enabled else {"available": False, "mode": "unknown", "reason": "bridge_plugin_disabled"}
+        ),
         "_review_kv_key": review_kv_key,
         "_policy_kv_key": policy_kv_key,
     }
@@ -1481,7 +1519,6 @@ def bridge_snapshot(
         if cfg.get("available"):
             scope_id = cfg["_scope_id"]
             auto_sig = cfg["_auto_signature"]
-            live_policy_hash = cfg["_live_policy_hash"]
 
             # Candidate diagnostics (aggregate counts + safe linked case metadata)
             cand_rows = conn.execute(
@@ -1595,30 +1632,8 @@ def bridge_snapshot(
                 "restore_hold": bool(m5_state.get("restore_hold")) if m5_state is not None else False,
             }
 
-            m6_raw = conn.execute("SELECT v FROM kv WHERE k = ?", (cfg["_live_kv_key"],)).fetchone()
-            live_val = str(m6_raw["v"]) if m6_raw else ""
-            parts = live_val.split(":")
-            allowed_modes = {"0", "1", "continuous"} if cfg["continuous_delivery_enabled"] else {"0", "1"}
-            permit_matches = (
-                cfg["live_delivery_enabled"]
-                and cfg["cron_enabled"]
-                and cfg["channel"] == "telegram"
-                and len(parts) == 3
-                and parts[0] == live_policy_hash
-                and parts[2] in allowed_modes
-            )
-            continuous_active = permit_matches and parts[2] == "continuous"
-            pilot_remaining = (1 if parts[2] == "1" else 0) if (permit_matches and not continuous_active) else None
-            pilot_exhausted = permit_matches and parts[2] == "0"
-            eff_mode = "live" if (continuous_active or pilot_remaining == 1) else "shadow"
-
             operational_mode = {
-                "available": True,
-                "mode": eff_mode,
-                "continuous": continuous_active,
-                "pilot_remaining_dms": pilot_remaining,
-                "pilot_exhausted": pilot_exhausted,
-                "policy_hash_matched": permit_matches if m6_raw else None,
+                **cfg["_live_status"](conn),
                 "plugin_enabled": cfg["plugin_enabled"],
                 "channel": cfg["channel"],
                 "language": cfg["language"],
@@ -1660,7 +1675,7 @@ def bridge_snapshot(
                     "item_outcomes": item_outcomes,
                 }
         else:
-            operational_mode = {"available": False, "reason": cfg.get("reason", "config_unavailable")}
+            operational_mode = {"available": False, "mode": "unknown", "reason": cfg.get("reason", "config_unavailable")}
 
         # Owner delivery reservation (omit reservation_token; intersect followup IDs with authorized set).
         res_row = conn.execute(
@@ -1974,7 +1989,7 @@ def bridge_snapshot(
             checkin_statuses[cs] = checkin_statuses.get(cs, 0) + 1
             cd = cf["latest_delivery_state"]
             checkin_delivery[cd] = checkin_delivery.get(cd, 0) + 1
-        recheck_hours_cfg = operational_mode.get("automatic_recheck_hours") if operational_mode.get("available") else None
+        recheck_hours_cfg = cfg.get("automatic_recheck_hours") if cfg.get("available") else None
         checkin_policy_hours = (
             recheck_hours_cfg.get("outcome_checkin")
             if isinstance(recheck_hours_cfg, dict) and "outcome_checkin" in recheck_hours_cfg
