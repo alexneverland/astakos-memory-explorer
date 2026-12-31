@@ -20,7 +20,7 @@ For tests, set ASTAKOS_MEMORY_REPO to the matching Memory checkout, ASTAKOS_BRID
 
 The recall trace inspector is optional; use the Memory CLI for authorization (disabled by default). Read the Memory rollback guide before downgrading. Zero-result and code-graph recalls are not traced; telemetry is not a measure of factual accuracy.
 
-Bridge Monitor and Diagnostics use the configured Bridge rc.8 or rc.9 policy implementation for live delivery status. Explorer loads that local policy without registering the plugin and reads only the scoped consent row from its read-only SQLite snapshot. An unsupported, disabled, or unavailable policy is shown as unknown. Bridge schema v6 data remains available independently. For non-default time zones, run Explorer with a Python environment that can load the same zone data as Hermes.
+Bridge Monitor and Diagnostics use the configured Bridge rc.8, rc.9 or rc.10 policy implementation from the self-contained Hermes profile deployment for live delivery status. Explorer loads that local policy without registering the plugin and reads only the scoped consent row from its read-only SQLite snapshot. An unsupported, disabled, or unavailable policy is shown as unknown. Bridge schema v6 data remains available independently. For non-default time zones, run Explorer with a Python environment that can load the same zone data as Hermes.
 
 License: MIT.
 

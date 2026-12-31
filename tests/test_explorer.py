@@ -693,7 +693,7 @@ class BridgeMonitorTests(unittest.TestCase):
     def _install_bridge(self, version):
         root = Path(os.environ[f"ASTAKOS_BRIDGE_{version.upper()}_SRC"])
         dest = self.home / "plugins" / bridge_reader.BRIDGE_PLUGIN_ID
-        shutil.copytree(root / "astakos_followup_bridge", dest, dirs_exist_ok=True,
+        shutil.copytree(root / "astakos_followup_bridge", dest / "astakos_followup_bridge", dirs_exist_ok=True,
                         ignore=shutil.ignore_patterns("__pycache__"))
         shutil.copy2(root / "plugin.yaml", dest / "plugin.yaml")
 
@@ -933,9 +933,10 @@ class BridgeMonitorTests(unittest.TestCase):
         self.assertEqual(op2["pilot_remaining_dms"], 0)
 
     def test_authoritative_rc8_and_rc9_live_policy(self):
-        for version in ("rc8", "rc9"):
+        versions = ("rc8", "rc9", "rc10") if os.getenv("ASTAKOS_BRIDGE_RC10_SRC") else ("rc8", "rc9")
+        for version in versions:
             self._install_bridge(version)
-            for checkins in (False, True) if version == "rc9" else (False,):
+            for checkins in (False,) if version == "rc8" else (False, True):
                 with self.subTest(version=version, checkins=checkins):
                     self._write_permit("continuous", date_format="iso",
                                        automatic_post_event_outcome_checkin=checkins)

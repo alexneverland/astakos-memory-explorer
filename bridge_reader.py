@@ -373,7 +373,7 @@ def _parse_yaml_readonly(path: Path) -> dict[str, Any] | None:
         return None
 
 
-_SUPPORTED_BRIDGE_POLICY = {"0.1.0-rc.8", "0.1.0-rc.9"}
+_SUPPORTED_BRIDGE_POLICY = {"0.1.0-rc.8", "0.1.0-rc.9", "0.1.0-rc.10"}
 _BRIDGE_IMPORT_LOCK = Lock()
 
 
@@ -389,16 +389,19 @@ def _bridge_companion(home: Path):
     version = str(metadata.get("version") or "")
     if metadata.get("name") != BRIDGE_PLUGIN_ID or version not in _SUPPORTED_BRIDGE_POLICY:
         return None, "bridge_policy_unsupported"
-    name = "_explorer_bridge_" + _sha256_text(f"{root}:{version}")
+    source_dir = root / "astakos_followup_bridge"
+    if source_dir.resolve() != source_dir:
+        return None, "bridge_policy_unavailable"
+    name = "_explorer_bridge_" + _sha256_text(f"{source_dir}:{version}")
     with _BRIDGE_IMPORT_LOCK:
         loaded = sys.modules.get(name + ".companion")
         if loaded is not None:
             return loaded.Companion, None
-        source = root / "companion.py"
+        source = source_dir / "companion.py"
         if not source.is_file() or source.resolve() != source:
             return None, "bridge_policy_unavailable"
         package = ModuleType(name)
-        package.__path__ = [str(root)]
+        package.__path__ = [str(source_dir)]
         sys.modules[name] = package
         bytecode = sys.dont_write_bytecode
         sys.dont_write_bytecode = True
