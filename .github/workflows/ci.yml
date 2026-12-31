@@ -31,6 +31,24 @@ jobs:
           ref: 7874b5546acc9f2281f66cdd94f27c6ad4798eec
           path: legacy-bridge-fixture
           persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: alexneverland/astakos-followup-bridge
+          ref: 074ce7ca8321d8630e63413f28772474649050e7
+          path: paired-bridge-rc8
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: alexneverland/astakos-followup-bridge
+          ref: 701c9fa80c2654ec14c4587699d0f035a4a876b3
+          path: paired-bridge-rc9
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: alexneverland/astakos-followup-bridge
+          ref: 5d35f287ea5aee3fe58857c6de18120a9d5762b0
+          path: paired-bridge-rc10
+          persist-credentials: false
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
         with:
           python-version: ${{ matrix.python-version }}
@@ -39,6 +57,9 @@ jobs:
       - name: Run read-only Explorer integration tests
         env:
           ASTAKOS_MEMORY_REPO: ${{ github.workspace }}/paired-memory
+          ASTAKOS_BRIDGE_RC8_SRC: ${{ github.workspace }}/paired-bridge-rc8
+          ASTAKOS_BRIDGE_RC9_SRC: ${{ github.workspace }}/paired-bridge-rc9
+          ASTAKOS_BRIDGE_RC10_SRC: ${{ github.workspace }}/paired-bridge-rc10
           ASTAKOS_LEGACY_BRIDGE_SRC: ${{ github.workspace }}/legacy-bridge-fixture
         run: python -m unittest discover -s tests -p "test_*.py" -v
       - name: Test activity refresh reconciliation

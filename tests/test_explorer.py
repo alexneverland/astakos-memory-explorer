@@ -690,6 +690,33 @@ class BridgeMonitorTests(unittest.TestCase):
         if SOURCE_AUTHZ is None:
             raise RuntimeError("Could not locate astakos_memory/authz.py for synthetic fixture tests.")
 
+    def _install_bridge(self, version):
+        root = Path(os.environ[f"ASTAKOS_BRIDGE_{version.upper()}_SRC"])
+        dest = self.home / "plugins" / bridge_reader.BRIDGE_PLUGIN_ID
+        shutil.copytree(root / "astakos_followup_bridge", dest / "astakos_followup_bridge", dirs_exist_ok=True,
+                        ignore=shutil.ignore_patterns("__pycache__"))
+        shutil.copy2(root / "plugin.yaml", dest / "plugin.yaml")
+
+    def _bridge_settings(self, **updates):
+        import yaml
+        path = self.home / "config.yaml"
+        config = yaml.safe_load(path.read_text(encoding="utf-8"))
+        settings = config["plugins"]["entries"][bridge_reader.BRIDGE_PLUGIN_ID]["settings"]
+        settings.update(updates)
+        path.write_text(yaml.safe_dump(config), encoding="utf-8")
+        return settings
+
+    def _companion(self, **updates):
+        cls, reason = bridge_reader._bridge_companion(self.home)
+        self.assertIsNone(reason)
+        return cls.load(self.home, self._bridge_settings(**updates).get)
+
+    def _write_permit(self, mode, **updates):
+        companion = self._companion(**updates)
+        value = f"{companion._live_policy()}:NONCE_SECRET_SENTINEL:{mode}"
+        with closing(sqlite3.connect(self.bridge_db)) as conn, conn:
+            conn.execute("INSERT OR REPLACE INTO kv VALUES (?, ?)", (companion._live_key(), value))
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
@@ -698,6 +725,7 @@ class BridgeMonitorTests(unittest.TestCase):
         shutil.copy2(SOURCE_AUTHZ, self.home / "plugins" / "astakos-memory" / "authz.py")
         (self.home / "astakos_memory").mkdir(parents=True)
         _write_bridge_config(self.home, include_unscoped=False, shared_owner_channels=True)
+        self._install_bridge("rc9")
         policy, ctx = server.load_scope(self.home)
         self.policy = policy
         self.ctx = ctx
@@ -706,17 +734,15 @@ class BridgeMonitorTests(unittest.TestCase):
         _create_bridge_v6_db(self.bridge_db, ctx.profile_id)
         _write_cron_metadata(self.home)
 
-        # Populate matching m5_policy, m6_live, m4_review, and candidate_cases
+        self._write_permit("continuous")
+
+        # Populate matching m5_policy, m4_review, and candidate_cases
         cfg = bridge_reader.read_bridge_config(self.home, ctx.profile_id, ctx.user_id)
         conn = sqlite3.connect(str(self.bridge_db))
         try:
             conn.execute("INSERT INTO kv VALUES (?, ?)", (
                 cfg["_policy_kv_key"],
                 json.dumps({"epoch": 2, "level": 3, "signature": cfg["_auto_signature"], "cursor": 42, "sequence": 99, "last_page_size": 5, "processing_failures": 1}),
-            ))
-            conn.execute("INSERT INTO kv VALUES (?, ?)", (
-                cfg["_live_kv_key"],
-                f"{cfg['_live_policy_hash']}:NONCE_SECRET_SENTINEL:continuous",
             ))
             conn.execute("INSERT INTO kv VALUES (?, ?)", (
                 cfg["_review_kv_key"],
@@ -894,30 +920,52 @@ class BridgeMonitorTests(unittest.TestCase):
         self.assertFalse(br["cron"]["available"])
 
     def test_operational_modes_pilot_exhausted_and_shadow(self):
-        cfg = bridge_reader.read_bridge_config(self.home, self.ctx.profile_id, self.ctx.user_id)
-        conn = sqlite3.connect(str(self.bridge_db))
-        try:
-            # Pilot with 1 remaining DM
-            conn.execute("UPDATE kv SET v = ? WHERE k = ?", (f"{cfg['_live_policy_hash']}:n1:1", cfg["_live_kv_key"]))
-            conn.commit()
-        finally:
-            conn.close()
+        self._write_permit("1")
         op1 = server.home_snapshot(self.home)["bridge"]["operational_mode"]
         self.assertEqual(op1["mode"], "live")
         self.assertFalse(op1["continuous"])
         self.assertEqual(op1["pilot_remaining_dms"], 1)
 
-        conn = sqlite3.connect(str(self.bridge_db))
-        try:
-            # Pilot exhausted -> shadow
-            conn.execute("UPDATE kv SET v = ? WHERE k = ?", (f"{cfg['_live_policy_hash']}:n2:0", cfg["_live_kv_key"]))
-            conn.commit()
-        finally:
-            conn.close()
+        self._write_permit("0")
         op2 = server.home_snapshot(self.home)["bridge"]["operational_mode"]
         self.assertEqual(op2["mode"], "shadow")
         self.assertTrue(op2["pilot_exhausted"])
         self.assertEqual(op2["pilot_remaining_dms"], 0)
+
+    def test_authoritative_rc8_and_rc9_live_policy(self):
+        versions = ("rc8", "rc9", "rc10") if os.getenv("ASTAKOS_BRIDGE_RC10_SRC") else ("rc8", "rc9")
+        for version in versions:
+            self._install_bridge(version)
+            for checkins in (False,) if version == "rc8" else (False, True):
+                with self.subTest(version=version, checkins=checkins):
+                    self._write_permit("continuous", date_format="iso",
+                                       automatic_post_event_outcome_checkin=checkins)
+                    mode = server.home_snapshot(self.home)["bridge"]["operational_mode"]
+                    self.assertEqual((mode["mode"], mode["consent_status"]), ("live", "valid"))
+                    self.assertTrue(mode["continuous"])
+                    self.assertIs(mode["automatic_post_event_outcome_checkin"], checkins)
+
+    def test_live_policy_mismatch_is_invalid_and_off_is_actual_shadow(self):
+        self._write_permit("continuous", automatic_post_event_outcome_checkin=False)
+        self._bridge_settings(automatic_post_event_outcome_checkin=True)
+        mode = server.home_snapshot(self.home)["bridge"]["operational_mode"]
+        self.assertEqual((mode["mode"], mode["consent_status"]), ("shadow", "invalid"))
+        key = self._companion()._live_key()
+        with closing(sqlite3.connect(self.bridge_db)) as conn, conn:
+            conn.execute("UPDATE kv SET v='off' WHERE k=?", (key,))
+        mode = server.home_snapshot(self.home)["bridge"]["operational_mode"]
+        self.assertEqual((mode["mode"], mode["consent_status"]), ("shadow", "off"))
+
+    def test_missing_and_future_policy_contract_return_unknown(self):
+        manifest = self.home / "plugins" / bridge_reader.BRIDGE_PLUGIN_ID / "plugin.yaml"
+        manifest.write_text('name: astakos-followup-bridge\nversion: "0.1.0-rc.99"\n', encoding="utf-8")
+        mode = server.home_snapshot(self.home)["bridge"]["operational_mode"]
+        self.assertEqual((mode["mode"], mode["available"], mode["reason"]),
+                         ("unknown", False, "bridge_policy_unsupported"))
+        manifest.unlink()
+        mode = server.home_snapshot(self.home)["bridge"]["operational_mode"]
+        self.assertEqual((mode["mode"], mode["available"], mode["reason"]),
+                         ("unknown", False, "bridge_policy_unavailable"))
 
     def test_static_assets_have_no_unsafe_dom_or_inline_handlers(self):
         static_dir = ROOT / "static"

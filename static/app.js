@@ -1610,13 +1610,16 @@
       return "Μη διαθέσιμο";
     }
     const op = br.operational_mode || {};
-    if (!op.available) {
-      return "Άγνωστη (config μη διαθέσιμο)";
+    if (!op.available || !["live", "shadow"].includes(op.mode)) {
+      return "Άγνωστη";
     }
     if (op.mode === "live") {
       return op.continuous ? "Live (continuous)" : `Live (pilot: ${op.pilot_remaining_dms ?? "?"})`;
     }
-    return op.pilot_exhausted ? "Shadow (pilot exhausted)" : "Shadow";
+    if (op.pilot_exhausted) {
+      return "Shadow (pilot exhausted)";
+    }
+    return op.consent_status === "invalid" ? "Shadow (μη έγκυρη εξουσιοδότηση)" : "Shadow";
   }
 
   function updateConnectionPill() {
@@ -4527,6 +4530,7 @@
       ["Memory as_of", formatDateSec(snap.as_of), false],
       ["Bridge Schema / Time", `v${br.schema} / ${br.duration_ms} ms`, false],
       ["Bridge as_of", formatDateSec(br.as_of), false],
+      ["Λειτουργία Bridge", modeDisplayLabel(br), false],
       ["Bridge quick_check", h.quick_check || "—", true],
       ["Bridge DB Size", formatBytes(h.size_bytes), false],
       ["WAL Present", h.wal_present ? "Ναι" : "Όχι", false],
