@@ -1006,6 +1006,22 @@ class BridgeMonitorTests(unittest.TestCase):
         self.assertEqual((mode["mode"], mode["available"], mode["reason"]),
                          ("unknown", False, "bridge_policy_unavailable"))
 
+    def test_authoritative_bridge_import_writes_no_bytecode(self):
+        plugin_root = self.home / "plugins" / bridge_reader.BRIDGE_PLUGIN_ID
+        for cache_dir in list(plugin_root.rglob("__pycache__")):
+            shutil.rmtree(cache_dir, ignore_errors=True)
+        for mod_name in [m for m in list(sys.modules) if m.startswith("_explorer_bridge_")]:
+            sys.modules.pop(mod_name, None)
+        prev_bytecode = sys.dont_write_bytecode
+        sys.dont_write_bytecode = False
+        try:
+            snap = server.home_snapshot(self.home)
+            self.assertEqual(snap["bridge"]["operational_mode"]["automatic_status"], "enabled")
+            self.assertEqual(list(plugin_root.rglob("*.pyc")), [])
+            self.assertEqual(list(plugin_root.rglob("__pycache__")), [])
+        finally:
+            sys.dont_write_bytecode = prev_bytecode
+
     def test_static_assets_have_no_unsafe_dom_or_inline_handlers(self):
         static_dir = ROOT / "static"
         app_js = (static_dir / "app.js").read_text(encoding="utf-8")

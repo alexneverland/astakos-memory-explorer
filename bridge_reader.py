@@ -380,12 +380,17 @@ _BRIDGE_IMPORT_LOCK = Lock()
 def _bridge_authoritative_auto_signature(cls, bridge) -> Optional[str]:
     """Read the authoritative M5 automatic policy signature from the loaded Bridge package."""
     pkg_name = cls.__module__.rsplit(".", 1)[0]
-    cand_mod = sys.modules.get(pkg_name + ".candidates")
-    if cand_mod is None:
-        try:
-            cand_mod = importlib.import_module(".candidates", pkg_name)
-        except Exception:
-            return None
+    with _BRIDGE_IMPORT_LOCK:
+        cand_mod = sys.modules.get(pkg_name + ".candidates")
+        if cand_mod is None:
+            bytecode = sys.dont_write_bytecode
+            sys.dont_write_bytecode = True
+            try:
+                cand_mod = importlib.import_module(".candidates", pkg_name)
+            except Exception:
+                return None
+            finally:
+                sys.dont_write_bytecode = bytecode
     sig_fn = getattr(cand_mod, "_signature", None)
     if not callable(sig_fn):
         return None
