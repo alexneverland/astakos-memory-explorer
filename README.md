@@ -5,7 +5,7 @@
 
 ## Quick start (English)
 
-Astakos Memory Explorer is a local, read-only browser dashboard for [Astakos Memory](https://github.com/alexneverland/astakos-memory) and the optional [Follow-up Bridge](https://github.com/alexneverland/astakos-followup-bridge). The interface is currently Greek. This release (`v1.0.0-rc.5`) targets Memory `v0.2.0-rc.23` (schema 3) and Bridge `v0.1.0-rc.11` (schema 6).
+Astakos Memory Explorer is a local, read-only browser dashboard for [Astakos Memory](https://github.com/alexneverland/astakos-memory) and the optional [Follow-up Bridge](https://github.com/alexneverland/astakos-followup-bridge). The interface is currently Greek. This release (`v1.0.0-rc.6`) targets Memory `v0.2.0-rc.24` (schema 3) and Bridge `v0.1.0-rc.12` (schema 6).
 
 Requires Python 3.11+ and an existing local Hermes installation with Astakos Memory and a verified desktop owner link. No npm, CDN, or additional Explorer packages are needed.
 
@@ -14,13 +14,13 @@ Requires Python 3.11+ and an existing local Hermes installation with Astakos Mem
 
 On Windows, launch.bat is an equivalent launcher. For a non-default Hermes home, pass --home PATH. The server binds to loopback only; do not expose it on the network. It never writes Memory/Bridge data. Stop it with Ctrl+C.
 
-For tests, set ASTAKOS_MEMORY_REPO to the matching Memory checkout, and ASTAKOS_BRIDGE_RC8_SRC, ASTAKOS_BRIDGE_RC9_SRC, ASTAKOS_BRIDGE_RC10_SRC and ASTAKOS_BRIDGE_RC11_SRC to the corresponding Bridge checkouts. Run using the compatible Memory/Hermes Python environment:
+For tests, set ASTAKOS_MEMORY_REPO to the matching Memory checkout, and ASTAKOS_BRIDGE_RC8_SRC, ASTAKOS_BRIDGE_RC9_SRC, ASTAKOS_BRIDGE_RC10_SRC, ASTAKOS_BRIDGE_RC11_SRC and ASTAKOS_BRIDGE_RC12_SRC to the corresponding Bridge checkouts. Run using the compatible Memory/Hermes Python environment:
 
     python -m unittest discover -s tests -p "test_*.py" -v
 
 The recall trace inspector is optional; use the Memory CLI for authorization (disabled by default). Read the Memory rollback guide before downgrading. Zero-result and code-graph recalls are not traced; telemetry is not a measure of factual accuracy.
 
-Bridge Monitor and Diagnostics use the configured Bridge rc.8, rc.9, rc.10 or rc.11 policy implementation from the self-contained Hermes profile deployment for live delivery and automatic grant status. Explorer loads that local policy without registering the plugin and reads only the scoped consent row from its read-only SQLite snapshot. An unsupported, disabled, or unavailable policy is shown as unknown. Bridge schema v6 data remains available independently. For non-default time zones, run Explorer with a Python environment that can load the same zone data as Hermes.
+Bridge Monitor and Diagnostics use the configured Bridge rc.8, rc.9, rc.10, rc.11 or rc.12 policy implementation from the self-contained Hermes profile deployment for live delivery and automatic grant status. Explorer loads that local policy without registering the plugin and reads only the scoped consent row from its read-only SQLite snapshot. An unsupported, disabled, or unavailable policy is shown as unknown. Bridge schema v6 data remains available independently. For non-default time zones, run Explorer with a Python environment that can load the same zone data as Hermes.
 
 License: MIT.
 

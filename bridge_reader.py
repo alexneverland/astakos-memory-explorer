@@ -373,7 +373,7 @@ def _parse_yaml_readonly(path: Path) -> dict[str, Any] | None:
         return None
 
 
-_SUPPORTED_BRIDGE_POLICY = {"0.1.0-rc.8", "0.1.0-rc.9", "0.1.0-rc.10", "0.1.0-rc.11"}
+_SUPPORTED_BRIDGE_POLICY = {"0.1.0-rc.8", "0.1.0-rc.9", "0.1.0-rc.10", "0.1.0-rc.11", "0.1.0-rc.12"}
 _BRIDGE_IMPORT_LOCK = Lock()
 
 

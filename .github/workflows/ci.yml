@@ -22,7 +22,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: alexneverland/astakos-memory
-          ref: a04cc0d2f8c339bdea7d5180c540c75091d1f396
+          ref: 2c2ac2e72f6739277e9db4f15419a0383d5071ee
           path: paired-memory
           persist-credentials: false
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
@@ -55,6 +55,12 @@ jobs:
           ref: 0686c46eca20f32b880e1d4e72b200136465572b
           path: paired-bridge-rc11
           persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: alexneverland/astakos-followup-bridge
+          ref: 5d520435f37917d8b9884922b27e6937f5f482de
+          path: paired-bridge-rc12
+          persist-credentials: false
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
         with:
           python-version: ${{ matrix.python-version }}
@@ -67,6 +73,7 @@ jobs:
           ASTAKOS_BRIDGE_RC9_SRC: ${{ github.workspace }}/paired-bridge-rc9
           ASTAKOS_BRIDGE_RC10_SRC: ${{ github.workspace }}/paired-bridge-rc10
           ASTAKOS_BRIDGE_RC11_SRC: ${{ github.workspace }}/paired-bridge-rc11
+          ASTAKOS_BRIDGE_RC12_SRC: ${{ github.workspace }}/paired-bridge-rc12
           ASTAKOS_LEGACY_BRIDGE_SRC: ${{ github.workspace }}/legacy-bridge-fixture
         run: python -m unittest discover -s tests -p "test_*.py" -v
       - name: Test activity refresh reconciliation

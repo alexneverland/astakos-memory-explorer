@@ -938,15 +938,17 @@ class BridgeMonitorTests(unittest.TestCase):
             versions.append("rc10")
         if os.getenv("ASTAKOS_BRIDGE_RC11_SRC"):
             versions.append("rc11")
+        if os.getenv("ASTAKOS_BRIDGE_RC12_SRC"):
+            versions.append("rc12")
         for version in versions:
             self._install_bridge(version)
             post_opts = (False,) if version == "rc8" else (False, True)
-            adapt_opts = (False, True) if version == "rc11" else (False,)
+            adapt_opts = (False, True) if version in ("rc11", "rc12") else (False,)
             for checkins in post_opts:
                 for adaptive in adapt_opts:
                     with self.subTest(version=version, checkins=checkins, adaptive=adaptive):
                         settings_kw = {"date_format": "iso", "automatic_post_event_outcome_checkin": checkins}
-                        if version == "rc11":
+                        if version in ("rc11", "rc12"):
                             settings_kw["automatic_adaptive_outcome_checkin"] = adaptive
                         self._write_permit("continuous", **settings_kw)
                         # Also write matching authoritative M5 automatic policy grant
@@ -972,7 +974,7 @@ class BridgeMonitorTests(unittest.TestCase):
                         self.assertNotIn("_authoritative_auto_signature", mode)
 
                         # Flipping an opt-in without renewing M5 grant must show automatic_status=disabled
-                        if version == "rc11" and not adaptive:
+                        if version in ("rc11", "rc12") and not adaptive:
                             self._bridge_settings(automatic_adaptive_outcome_checkin=True)
                             snap_stale = server.home_snapshot(self.home)
                             self.assertEqual(snap_stale["bridge"]["operational_mode"]["automatic_status"], "disabled")
