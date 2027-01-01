@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## 1.0.0-rc.6 - 2027-01-01
+
+- Add Bridge `0.1.0-rc.12` to `_SUPPORTED_BRIDGE_POLICY` in `bridge_reader.py` so Bridge Monitor and Diagnostics evaluate live continuous consent and `automatic_adaptive_outcome_checkin` using the installed Bridge `v0.1.0-rc.12` policy while preserving the `unknown` (`bridge_policy_unsupported`) fallback for unsupported versions.
+- Pair with Astakos Memory `v0.2.0-rc.24` (schema 3) and Astakos Follow-up Bridge `v0.1.0-rc.12` (schema 6; read-only, no token or hash exposure).
+- Future improvement documented (not implemented yet): explicit capability-based compatibility negotiation between Memory, Bridge, and Explorer so compatible Bridge releases do not repeatedly require version allowlist updates.
+
 ## 1.0.0-rc.5 - 2026-12-31
 
 - Add Bridge `0.1.0-rc.11` to `_SUPPORTED_BRIDGE_POLICY` in `bridge_reader.py` so Bridge Monitor and Diagnostics evaluate live continuous consent and `automatic_adaptive_outcome_checkin` using the installed Bridge policy while preserving the `unknown` (`bridge_policy_unsupported`) fallback for unsupported versions.
