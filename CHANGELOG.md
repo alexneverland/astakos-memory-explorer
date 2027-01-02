@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## 1.0.0-rc.7 - 2027-01-02
+
+- Replace hardcoded Bridge release-version allowlist checks in `bridge_reader.py` with explicit, versioned capability-based compatibility negotiation validating the installed Bridge plugin's sibling `astakos_capabilities.json` (`contract_version: 1`, `capabilities.authoritative_policy_status.version: 1`, `schema: {bridge_db: 6, memory_db: 3}`, `readonly_safe: true`) ([PR #10](https://github.com/alexneverland/astakos-memory-explorer/pull/10)).
+- Retain the bounded legacy release-version allowlist (`rc.8`–`rc.12`) strictly when `astakos_capabilities.json` is genuinely absent. When the manifest is present, malformed, oversized, deeply nested, symlinked, or incompatible, fail closed as `unknown` (`bridge_policy_unsupported` / `bridge_policy_unavailable`) with zero fallback to the legacy allowlist.
+- Bound capability manifest reads (`fh.read(_MAX_CAPABILITIES_BYTES + 1)`), catch `RecursionError` alongside `(UnicodeDecodeError, ValueError)`, validate contracts before importing the Bridge package, and cache imported Bridge modules under a capability-hashed `sys.modules` key.
+- Pair with Astakos Memory `v0.2.0-rc.25` (CI pinned to `c9502657f1ca367c8bbf398279baf997a8e54363`) and Astakos Follow-up Bridge `v0.1.0-rc.13` (CI pinned to `096a679e73255749d69bb9ded766d7ab7d1bfb79`; `rc.8`–`rc.12` and legacy fixtures retained).
+
 ## 1.0.0-rc.6 - 2027-01-01
 
 - Add Bridge `0.1.0-rc.12` to `_SUPPORTED_BRIDGE_POLICY` in `bridge_reader.py` so Bridge Monitor and Diagnostics evaluate live continuous consent and `automatic_adaptive_outcome_checkin` using the installed Bridge `v0.1.0-rc.12` policy while preserving the `unknown` (`bridge_policy_unsupported`) fallback for unsupported versions.
