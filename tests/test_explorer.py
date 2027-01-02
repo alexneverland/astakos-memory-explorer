@@ -1096,12 +1096,19 @@ class BridgeMonitorTests(unittest.TestCase):
                                  ("unknown", False, "bridge_policy_unsupported"))
                 self.assertEqual((mode["automatic_status"], mode["automatic_level"]), ("unknown", 0))
 
-        for label, raw in [("invalid_json", "{oops"), ("dup_keys", '{"contract_version": 1, "contract_version": 1}'), ("oversized", " " * 66000)]:
+        for label, raw in [
+            ("invalid_json", "{oops"),
+            ("dup_keys", '{"contract_version": 1, "contract_version": 1}'),
+            ("oversized", " " * 66000),
+            ("deeply_nested_dict", ('{"a":' * 10000) + "1" + ("}" * 10000)),
+            ("deeply_nested_list", ("[" * 10000) + ("]" * 10000)),
+        ]:
             with self.subTest(bad_raw=label):
                 caps_file.write_text(raw, encoding="utf-8")
                 mode = server.home_snapshot(self.home)["bridge"]["operational_mode"]
                 self.assertEqual((mode["mode"], mode["available"], mode["reason"]),
                                  ("unknown", False, "bridge_policy_unsupported"))
+                self.assertEqual((mode["automatic_status"], mode["automatic_level"]), ("unknown", 0))
 
         # Symlinked capability manifest fails closed as unavailable (no legacy fallback).
         outside = self.home / "outside_caps.json"

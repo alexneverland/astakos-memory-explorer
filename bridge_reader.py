@@ -421,14 +421,15 @@ def _evaluate_bridge_policy_compatibility(
         try:
             if caps_path.resolve() != caps_path:
                 return False, "bridge_policy_unavailable", "capability_manifest", ""
-            raw_bytes = caps_path.read_bytes()
+            with caps_path.open("rb") as fh:
+                raw_bytes = fh.read(_MAX_CAPABILITIES_BYTES + 1)
         except OSError:
             return False, "bridge_policy_unavailable", "capability_manifest", ""
         if len(raw_bytes) > _MAX_CAPABILITIES_BYTES:
             return False, "bridge_policy_unsupported", "capability_manifest", ""
         try:
             payload = _parse_json_no_duplicates(raw_bytes.decode("utf-8"))
-        except (UnicodeDecodeError, ValueError):
+        except (UnicodeDecodeError, ValueError, RecursionError):
             return False, "bridge_policy_unsupported", "capability_manifest", ""
         if not isinstance(payload, Mapping):
             return False, "bridge_policy_unsupported", "capability_manifest", ""
