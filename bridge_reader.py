@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone, tzinfo
 import hashlib
 import importlib
 import json
+import os
 from pathlib import Path
 import re
 import runpy
@@ -13,7 +14,7 @@ import sys
 from threading import Lock
 from types import ModuleType
 import time
-from typing import Any
+from typing import Any, Mapping, Optional
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 BRIDGE_PLUGIN_ID = "astakos-followup-bridge"
@@ -373,8 +374,97 @@ def _parse_yaml_readonly(path: Path) -> dict[str, Any] | None:
         return None
 
 
-_SUPPORTED_BRIDGE_POLICY = {"0.1.0-rc.8", "0.1.0-rc.9", "0.1.0-rc.10", "0.1.0-rc.11", "0.1.0-rc.12"}
+_LEGACY_SUPPORTED_BRIDGE_POLICY = frozenset({"0.1.0-rc.8", "0.1.0-rc.9", "0.1.0-rc.10", "0.1.0-rc.11", "0.1.0-rc.12"})
+_CAPABILITIES_FILENAME = "astakos_capabilities.json"
+_CAPABILITY_CONTRACT_VERSION = 1
+_AUTHORITATIVE_POLICY_VERSION = 1
+_EXPECTED_MEMORY_SCHEMA = 3
+_EXPECTED_COMPANION_ENTRY = "astakos_followup_bridge.companion:Companion"
+_EXPECTED_LIVE_STATUS_METHOD = "live_status"
+_EXPECTED_AUTO_SIGNATURE_ENTRY = "astakos_followup_bridge.candidates:_signature"
+_MAX_CAPABILITIES_BYTES = 65536
 _BRIDGE_IMPORT_LOCK = Lock()
+
+
+def _parse_json_no_duplicates(raw: str) -> Any:
+    def _no_dups(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        obj: dict[str, Any] = {}
+        for key, value in pairs:
+            if key in obj:
+                raise ValueError("duplicate_json_key")
+            obj[key] = value
+        return obj
+
+    def _bad_const(_token: str) -> Any:
+        raise ValueError("non_finite_json_constant")
+
+    return json.loads(raw, object_pairs_hook=_no_dups, parse_constant=_bad_const)
+
+
+def _evaluate_bridge_policy_compatibility(
+    root: Path,
+    metadata: Mapping[str, Any],
+) -> tuple[bool, str, str, str]:
+    """Validate Bridge capability contract with bounded legacy release-version fallback.
+
+    Returns ``(compatible, reason, source, cache_salt)``.
+    If ``astakos_capabilities.json`` exists or its path is unsafe/symlinked, NEVER fall back
+    to the legacy version allowlist — fail closed instead.
+    """
+    if metadata.get("name") != BRIDGE_PLUGIN_ID:
+        return False, "bridge_policy_unsupported", "none", ""
+    version = str(metadata.get("version") or "")
+    caps_path = root / _CAPABILITIES_FILENAME
+    if os.path.lexists(caps_path):
+        if caps_path.is_symlink() or not caps_path.is_file():
+            return False, "bridge_policy_unavailable", "capability_manifest", ""
+        try:
+            if caps_path.resolve() != caps_path:
+                return False, "bridge_policy_unavailable", "capability_manifest", ""
+            with caps_path.open("rb") as fh:
+                raw_bytes = fh.read(_MAX_CAPABILITIES_BYTES + 1)
+        except OSError:
+            return False, "bridge_policy_unavailable", "capability_manifest", ""
+        if len(raw_bytes) > _MAX_CAPABILITIES_BYTES:
+            return False, "bridge_policy_unsupported", "capability_manifest", ""
+        try:
+            payload = _parse_json_no_duplicates(raw_bytes.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError, RecursionError):
+            return False, "bridge_policy_unsupported", "capability_manifest", ""
+        if not isinstance(payload, Mapping):
+            return False, "bridge_policy_unsupported", "capability_manifest", ""
+        cv = payload.get("contract_version")
+        if type(cv) is not int or cv != _CAPABILITY_CONTRACT_VERSION:
+            return False, "bridge_policy_unsupported", "capability_manifest", ""
+        if payload.get("plugin") != BRIDGE_PLUGIN_ID:
+            return False, "bridge_policy_unsupported", "capability_manifest", ""
+        schema = payload.get("schema")
+        if (
+            not isinstance(schema, Mapping)
+            or type(schema.get("bridge_db")) is not int
+            or schema.get("bridge_db") != SUPPORTED_BRIDGE_SCHEMA
+            or type(schema.get("memory_db")) is not int
+            or schema.get("memory_db") != _EXPECTED_MEMORY_SCHEMA
+        ):
+            return False, "bridge_policy_unsupported", "capability_manifest", ""
+        caps = payload.get("capabilities")
+        ap = caps.get("authoritative_policy_status") if isinstance(caps, Mapping) else None
+        if (
+            not isinstance(ap, Mapping)
+            or type(ap.get("version")) is not int
+            or ap.get("version") != _AUTHORITATIVE_POLICY_VERSION
+            or ap.get("companion_entry") != _EXPECTED_COMPANION_ENTRY
+            or ap.get("live_status_method") != _EXPECTED_LIVE_STATUS_METHOD
+            or ap.get("auto_signature_entry") != _EXPECTED_AUTO_SIGNATURE_ENTRY
+            or ap.get("readonly_safe") is not True
+        ):
+            return False, "bridge_policy_unsupported", "capability_manifest", ""
+        return True, "ok", "capability_manifest", _sha256_text(raw_bytes.decode("utf-8"))
+
+    # Genuinely absent: bounded legacy version allowlist fallback only.
+    if version in _LEGACY_SUPPORTED_BRIDGE_POLICY:
+        return True, "ok", "legacy_version_allowlist", "legacy"
+    return False, "bridge_policy_unsupported", "legacy_version_allowlist", ""
 
 
 def _bridge_authoritative_auto_signature(cls, bridge) -> Optional[str]:
@@ -411,16 +501,20 @@ def _bridge_companion(home: Path):
         return None, "bridge_policy_unavailable"
     metadata = _parse_yaml_readonly(manifest) or {}
     version = str(metadata.get("version") or "")
-    if metadata.get("name") != BRIDGE_PLUGIN_ID or version not in _SUPPORTED_BRIDGE_POLICY:
-        return None, "bridge_policy_unsupported"
+    compat, reason, _source, cache_salt = _evaluate_bridge_policy_compatibility(root, metadata)
+    if not compat:
+        return None, reason
     source_dir = root / "astakos_followup_bridge"
     if source_dir.resolve() != source_dir:
         return None, "bridge_policy_unavailable"
-    name = "_explorer_bridge_" + _sha256_text(f"{source_dir}:{version}")
+    name = "_explorer_bridge_" + _sha256_text(f"{source_dir}:{version}:{cache_salt}")
     with _BRIDGE_IMPORT_LOCK:
         loaded = sys.modules.get(name + ".companion")
         if loaded is not None:
-            return loaded.Companion, None
+            cls = loaded.Companion
+            if not (callable(getattr(cls, "load", None)) and callable(getattr(cls, "live_status", None)) and callable(getattr(cls, "_live_key", None))):
+                return None, "bridge_policy_unavailable"
+            return cls, None
         source = source_dir / "companion.py"
         if not source.is_file() or source.resolve() != source:
             return None, "bridge_policy_unavailable"
@@ -430,7 +524,13 @@ def _bridge_companion(home: Path):
         bytecode = sys.dont_write_bytecode
         sys.dont_write_bytecode = True
         try:
-            return importlib.import_module(".companion", name).Companion, None
+            cls = importlib.import_module(".companion", name).Companion
+            if not (callable(getattr(cls, "load", None)) and callable(getattr(cls, "live_status", None)) and callable(getattr(cls, "_live_key", None))):
+                for entry in list(sys.modules):
+                    if entry == name or entry.startswith(name + "."):
+                        sys.modules.pop(entry, None)
+                return None, "bridge_policy_unavailable"
+            return cls, None
         except Exception:
             for entry in list(sys.modules):
                 if entry == name or entry.startswith(name + "."):
