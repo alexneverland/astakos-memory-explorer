@@ -696,6 +696,12 @@ class BridgeMonitorTests(unittest.TestCase):
         shutil.copytree(root / "astakos_followup_bridge", dest / "astakos_followup_bridge", dirs_exist_ok=True,
                         ignore=shutil.ignore_patterns("__pycache__"))
         shutil.copy2(root / "plugin.yaml", dest / "plugin.yaml")
+        caps_src = root / "astakos_capabilities.json"
+        caps_dst = dest / "astakos_capabilities.json"
+        if caps_src.is_file():
+            shutil.copy2(caps_src, caps_dst)
+        elif caps_dst.is_symlink() or caps_dst.exists():
+            caps_dst.unlink()
 
     def _bridge_settings(self, **updates):
         import yaml
@@ -940,15 +946,17 @@ class BridgeMonitorTests(unittest.TestCase):
             versions.append("rc11")
         if os.getenv("ASTAKOS_BRIDGE_RC12_SRC"):
             versions.append("rc12")
+        if os.getenv("ASTAKOS_BRIDGE_CAP_SRC"):
+            versions.append("cap")
         for version in versions:
             self._install_bridge(version)
             post_opts = (False,) if version == "rc8" else (False, True)
-            adapt_opts = (False, True) if version in ("rc11", "rc12") else (False,)
+            adapt_opts = (False, True) if version in ("rc11", "rc12", "cap") else (False,)
             for checkins in post_opts:
                 for adaptive in adapt_opts:
                     with self.subTest(version=version, checkins=checkins, adaptive=adaptive):
                         settings_kw = {"date_format": "iso", "automatic_post_event_outcome_checkin": checkins}
-                        if version in ("rc11", "rc12"):
+                        if version in ("rc11", "rc12", "cap"):
                             settings_kw["automatic_adaptive_outcome_checkin"] = adaptive
                         self._write_permit("continuous", **settings_kw)
                         # Also write matching authoritative M5 automatic policy grant
@@ -974,7 +982,7 @@ class BridgeMonitorTests(unittest.TestCase):
                         self.assertNotIn("_authoritative_auto_signature", mode)
 
                         # Flipping an opt-in without renewing M5 grant must show automatic_status=disabled
-                        if version in ("rc11", "rc12") and not adaptive:
+                        if version in ("rc11", "rc12", "cap") and not adaptive:
                             self._bridge_settings(automatic_adaptive_outcome_checkin=True)
                             snap_stale = server.home_snapshot(self.home)
                             self.assertEqual(snap_stale["bridge"]["operational_mode"]["automatic_status"], "disabled")
@@ -994,7 +1002,11 @@ class BridgeMonitorTests(unittest.TestCase):
         self.assertEqual((mode["mode"], mode["consent_status"]), ("shadow", "off"))
 
     def test_missing_and_future_policy_contract_return_unknown(self):
-        manifest = self.home / "plugins" / bridge_reader.BRIDGE_PLUGIN_ID / "plugin.yaml"
+        plugin_root = self.home / "plugins" / bridge_reader.BRIDGE_PLUGIN_ID
+        manifest = plugin_root / "plugin.yaml"
+        caps_file = plugin_root / "astakos_capabilities.json"
+        if caps_file.is_symlink() or caps_file.exists():
+            caps_file.unlink()
         manifest.write_text('name: astakos-followup-bridge\nversion: "0.1.0-rc.99"\n', encoding="utf-8")
         snap_unsupported = server.home_snapshot(self.home)
         mode = snap_unsupported["bridge"]["operational_mode"]
@@ -1004,6 +1016,101 @@ class BridgeMonitorTests(unittest.TestCase):
         self.assertEqual((snap_unsupported["bridge"]["candidate_diagnostics"]["automatic_status"],
                           snap_unsupported["bridge"]["candidate_diagnostics"]["automatic_level"]), ("unknown", 0))
         manifest.unlink()
+        mode = server.home_snapshot(self.home)["bridge"]["operational_mode"]
+        self.assertEqual((mode["mode"], mode["available"], mode["reason"]),
+                         ("unknown", False, "bridge_policy_unavailable"))
+
+    def test_capability_negotiation_accepts_future_bridge_and_rejects_bad_contracts(self):
+        self._install_bridge("rc12")
+        plugin_root = self.home / "plugins" / bridge_reader.BRIDGE_PLUGIN_ID
+        manifest = plugin_root / "plugin.yaml"
+        caps_file = plugin_root / "astakos_capabilities.json"
+        valid_caps = {
+            "contract_version": 1,
+            "plugin": "astakos-followup-bridge",
+            "schema": {"bridge_db": 6, "memory_db": 3},
+            "capabilities": {
+                "verified_dedup_safety": {
+                    "version": 1,
+                    "suppression_enforcement": True,
+                    "final_send_fencing": True,
+                    "lineage_budget_preservation": True,
+                },
+                "authoritative_policy_status": {
+                    "version": 1,
+                    "companion_entry": "astakos_followup_bridge.companion:Companion",
+                    "live_status_method": "live_status",
+                    "auto_signature_entry": "astakos_followup_bridge.candidates:_signature",
+                    "readonly_safe": True,
+                },
+            },
+        }
+        settings_kw = {"date_format": "iso", "automatic_post_event_outcome_checkin": True, "automatic_adaptive_outcome_checkin": True}
+        self._write_permit("continuous", **settings_kw)
+        comp = self._companion(**settings_kw)
+        auth_sig = bridge_reader._bridge_authoritative_auto_signature(type(comp), comp)
+        cfg = bridge_reader.read_bridge_config(self.home, self.ctx.profile_id, self.ctx.user_id)
+        with closing(sqlite3.connect(self.bridge_db)) as conn, conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO kv VALUES (?, ?)",
+                (cfg["_policy_kv_key"], json.dumps({"epoch": 11, "level": 3, "signature": auth_sig})),
+            )
+
+        # Future Bridge releases work via capability contract without modifying Explorer.
+        for future_ver in ("0.1.0-rc.13", "0.1.0-rc.99", "0.2.0"):
+            with self.subTest(future_version=future_ver):
+                manifest.write_text(f'name: astakos-followup-bridge\nversion: "{future_ver}"\n', encoding="utf-8")
+                caps_file.write_text(json.dumps(valid_caps), encoding="utf-8")
+                snap = server.home_snapshot(self.home)
+                mode = snap["bridge"]["operational_mode"]
+                self.assertEqual((mode["mode"], mode["consent_status"], mode["automatic_status"], mode["automatic_level"]),
+                                 ("live", "valid", "enabled", 3))
+
+        # Flipping adaptive opt-in without grant renewal shows invalid/disabled on future capability-enabled Bridge.
+        self._bridge_settings(automatic_adaptive_outcome_checkin=False)
+        snap_stale = server.home_snapshot(self.home)
+        self.assertEqual(snap_stale["bridge"]["operational_mode"]["consent_status"], "invalid")
+        self.assertEqual(snap_stale["bridge"]["operational_mode"]["automatic_status"], "disabled")
+        self._bridge_settings(automatic_adaptive_outcome_checkin=True)
+
+        # Malformed or incompatible capability manifest MUST return unknown even when plugin.yaml says rc.12!
+        manifest.write_text('name: astakos-followup-bridge\nversion: "0.1.0-rc.12"\n', encoding="utf-8")
+        bad_payloads = [
+            ("contract_v2", {**valid_caps, "contract_version": 2}),
+            ("contract_bool", {**valid_caps, "contract_version": True}),
+            ("wrong_plugin", {**valid_caps, "plugin": "other"}),
+            ("bridge_db_7", {**valid_caps, "schema": {"bridge_db": 7, "memory_db": 3}}),
+            ("memory_db_4", {**valid_caps, "schema": {"bridge_db": 6, "memory_db": 4}}),
+            ("ap_v2", {**valid_caps, "capabilities": {"authoritative_policy_status": {**valid_caps["capabilities"]["authoritative_policy_status"], "version": 2}}}),
+            ("readonly_false", {**valid_caps, "capabilities": {"authoritative_policy_status": {**valid_caps["capabilities"]["authoritative_policy_status"], "readonly_safe": False}}}),
+            ("bad_companion_entry", {**valid_caps, "capabilities": {"authoritative_policy_status": {**valid_caps["capabilities"]["authoritative_policy_status"], "companion_entry": "other:Cls"}}}),
+            ("bad_sig_entry", {**valid_caps, "capabilities": {"authoritative_policy_status": {**valid_caps["capabilities"]["authoritative_policy_status"], "auto_signature_entry": "other:fn"}}}),
+            ("missing_ap", {**valid_caps, "capabilities": {}}),
+            ("list_payload", []),
+        ]
+        for label, payload in bad_payloads:
+            with self.subTest(bad_case=label):
+                caps_file.write_text(json.dumps(payload), encoding="utf-8")
+                mode = server.home_snapshot(self.home)["bridge"]["operational_mode"]
+                self.assertEqual((mode["mode"], mode["available"], mode["reason"]),
+                                 ("unknown", False, "bridge_policy_unsupported"))
+                self.assertEqual((mode["automatic_status"], mode["automatic_level"]), ("unknown", 0))
+
+        for label, raw in [("invalid_json", "{oops"), ("dup_keys", '{"contract_version": 1, "contract_version": 1}'), ("oversized", " " * 66000)]:
+            with self.subTest(bad_raw=label):
+                caps_file.write_text(raw, encoding="utf-8")
+                mode = server.home_snapshot(self.home)["bridge"]["operational_mode"]
+                self.assertEqual((mode["mode"], mode["available"], mode["reason"]),
+                                 ("unknown", False, "bridge_policy_unsupported"))
+
+        # Symlinked capability manifest fails closed as unavailable (no legacy fallback).
+        outside = self.home / "outside_caps.json"
+        outside.write_text(json.dumps(valid_caps), encoding="utf-8")
+        caps_file.unlink()
+        try:
+            os.symlink(outside, caps_file)
+        except OSError:
+            return
         mode = server.home_snapshot(self.home)["bridge"]["operational_mode"]
         self.assertEqual((mode["mode"], mode["available"], mode["reason"]),
                          ("unknown", False, "bridge_policy_unavailable"))
