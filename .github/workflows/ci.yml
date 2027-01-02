@@ -22,7 +22,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: alexneverland/astakos-memory
-          ref: 8a974fb8e3d712f7a596d90fadf662c04973993e
+          ref: c9502657f1ca367c8bbf398279baf997a8e54363
           path: paired-memory
           persist-credentials: false
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
@@ -64,7 +64,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: alexneverland/astakos-followup-bridge
-          ref: 3ed98c0f9938a7535eb35f0af505d87cb818c28e
+          ref: 096a679e73255749d69bb9ded766d7ab7d1bfb79
           path: paired-bridge-cap
           persist-credentials: false
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
